@@ -3,6 +3,7 @@ import json
 import math
 import os
 import random
+import subprocess
 import urllib.parse
 import edge_tts
 from google.auth.transport.requests import Request
@@ -130,6 +131,41 @@ async def generate_voice(text: str, audio_path: str = "voice.mp3"):
   await communicate.save(audio_path)
 
 
+def extract_mouth_levels(
+    audio_path: str, duration: float, fps: int = 24
+) -> list:
+  """FFmpeg से सीधे ऑडियो तरंग निकालकर लिप-सिंक डेटा तैयार करता है (बिना किसी NumPy/MoviePy बग के)।"""
+  total_frames = int(duration * fps) + 1
+  cmd = [
+      "ffmpeg",
+      "-i",
+      audio_path,
+      "-ac",
+      "1",
+      "-ar",
+      "8000",
+      "-f",
+      "s16le",
+      "-",
+  ]
+  proc = subprocess.run(
+      cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+  )
+  audio_mono = np.abs(np.frombuffer(proc.stdout, dtype=np.int16).astype(float))
+
+  if len(audio_mono) == 0:
+    return [0.4 if (f % 6 < 3) else 0.0 for f in range(total_frames)]
+
+  samples_per_frame = max(1, len(audio_mono) // total_frames)
+  mouth_levels = []
+  for f in range(total_frames):
+    chunk = audio_mono[f * samples_per_frame : (f + 1) * samples_per_frame]
+    mouth_levels.append(float(np.mean(chunk)) if len(chunk) > 0 else 0.0)
+
+  max_lvl = max(mouth_levels) if max(mouth_levels) > 0 else 1.0
+  return [min(1.0, (lvl / max_lvl) * 2.2) for lvl in mouth_levels]
+
+
 def create_dynamic_character_video(
     character_type: str,
     audio_path: str = "voice.mp3",
@@ -141,28 +177,7 @@ def create_dynamic_character_video(
   fps = 24
   W, H = 720, 1280
 
-  audio_samples = audio.to_soundarray(fps=44100)
-  audio_mono = (
-      np.abs(audio_samples).mean(axis=1)
-      if audio_samples.ndim > 1
-      else np.abs(audio_samples)
-  )
-
-  total_frames = int(duration * fps) + 1
-  samples_per_frame = max(1, len(audio_mono) // total_frames)
-  mouth_levels = [
-      float(
-          np.mean(
-              audio_mono[f * samples_per_frame : (f + 1) * samples_per_frame]
-          )
-      )
-      if len(audio_mono[f * samples_per_frame : (f + 1) * samples_per_frame])
-      > 0
-      else 0.0
-      for f in range(total_frames)
-  ]
-  max_lvl = max(mouth_levels) if max(mouth_levels) > 0 else 1.0
-  mouth_levels = [min(1.0, (lvl / max_lvl) * 2.2) for lvl in mouth_levels]
+  mouth_levels = extract_mouth_levels(audio_path, duration, fps)
 
   np.random.seed(101)
   num_stars = 75
