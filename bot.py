@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 import os
 import random
@@ -379,14 +380,10 @@ def make_amazon_link(keyword: str, asin: str = "") -> str:
 
 
 def get_youtube_from_secrets():
-  creds = Credentials(
-      token=None,
-      refresh_token=os.environ["YOUTUBE_REFRESH_TOKEN"],
-      token_uri="https://oauth2.googleapis.com/token",
-      client_id=os.environ["YOUTUBE_CLIENT_ID"],
-      client_secret=os.environ["YOUTUBE_CLIENT_SECRET"],
-  )
-  creds.refresh(Request())
+  token_info = json.loads(os.environ["TOKEN_JSON"])
+  creds = Credentials.from_authorized_user_info(token_info)
+  if creds and creds.expired and creds.refresh_token:
+    creds.refresh(Request())
   return build("youtube", "v3", credentials=creds)
 
 
