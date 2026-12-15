@@ -1,5 +1,11 @@
 
-import os, re, json, random, asyncio, requests, edge_tts
+import os
+import re
+import json
+import random
+import asyncio
+import requests
+import edge_tts
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
@@ -39,7 +45,12 @@ def load_history():
 def save_history(history_list):
     try:
         with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(history_list[-200:], f, ensure_ascii=False, indent=2)
+            json.dump(
+                history_list[-200:],
+                f,
+                ensure_ascii=False,
+                indent=2,
+            )
     except Exception as e:
         print("History save warning:", e)
 
@@ -47,13 +58,13 @@ def save_history(history_list):
 backup_data = [
     {
         "topic": "20 percent savings rule before spending",
-        "search": "3d gold coins finance",
+        "search": "money finance business",
         "script": (
             "निन्यानवे प्रतिशत लोग, पैसा कमाने के बाद भी, "
             "जीवन भर गरीब क्यों रह जाते हैं?\n"
             "क्योंकि वे पहले अपने शौक और दिखावे पर खर्च करते हैं, "
             "और जो बचता है, उसे बचाने की सोचते हैं।\n"
-            "लेकिन अमीर लोग, कमाई आते ही सबसे पहले 20% हिस्सा "
+            "लेकिन अमीर लोग, कमाई आते ही सबसे पहले बीस प्रतिशत हिस्सा "
             "निवेश करते हैं, और बाकी में खर्च चलाते हैं।\n"
             "यही वजह है कि समय के साथ अमीर और अमीर होता जाता है, "
             "जबकि बाकी लोग वही गलती दोहराते रहते हैं।"
@@ -61,21 +72,21 @@ backup_data = [
     },
     {
         "topic": "Silent confidence and respect psychology",
-        "search": "3d abstract dark luxury",
+        "search": "businessman suit office",
         "script": (
             "कम बोलने वाले लोग, समाज में सबसे ज्यादा ताकतवर "
             "और समझदार क्यों माने जाते हैं?\n"
             "जब आप हर बात पर तुरंत प्रतिक्रिया नहीं देते, "
             "तो सामने वाला आपकी हर बात को गंभीरता से लेता है।\n"
-            "ज्यादा बोलने से, अक्सर आपकी 90% योजनाएं "
+            "ज्यादा बोलने से, अक्सर आपकी योजनाएं "
             "और कमजोरियां दूसरों के सामने खुल जाती हैं।\n"
-            "इसलिए अगली बार बोलने से पहले 2 सेकंड रुकें, "
+            "इसलिए अगली बार बोलने से पहले दो सेकंड रुकें, "
             "क्योंकि आपकी चुप्पी ही आपकी सबसे बड़ी ताकत बनेगी।"
         ),
     },
     {
         "topic": "Why rich people buy assets not liabilities",
-        "search": "3d render wealth investment",
+        "search": "luxury city investment",
         "script": (
             "अमीर और गरीब की सोच में, वह कौन सा एक अंतर है "
             "जो उनकी पूरी जिंदगी बदल देता है?\n"
@@ -89,9 +100,9 @@ backup_data = [
     },
     {
         "topic": "Power of compounding small daily habits",
-        "search": "3d geometric growth chart",
+        "search": "clock time success",
         "script": (
-            "हर दिन सिर्फ 1% सुधार करने से, "
+            "हर दिन सिर्फ एक प्रतिशत सुधार करने से, "
             "एक साल में आपकी जिंदगी कितनी बदल सकती है?\n"
             "ज्यादातर लोग एक ही दिन में बड़ा बदलाव चाहते हैं, "
             "और दो दिन बाद हार मान लेते हैं।\n"
@@ -103,23 +114,38 @@ backup_data = [
     },
     {
         "topic": "24 hour rule before impulsive buying",
-        "search": "3d render money wallet",
+        "search": "shopping wallet money",
         "script": (
             "फिजूलखर्ची रोकने का एक ऐसा मनोवैज्ञानिक नियम, "
             "जो आपका हजारों रुपया बचा सकता है।\n"
             "जब भी ऑनलाइन या बाजार में कोई महंगी चीज खरीदने "
             "का मन करे, तो उसे तुरंत मत खरीदिए।\n"
-            "पूरे 24 घंटे रुकिए और सोचिए, "
+            "पूरे चौबीस घंटे रुकिए और सोचिए, "
             "कि क्या आपको सच में इसकी जरूरत है या यह सिर्फ दिखावा है।\n"
             "अस्सी प्रतिशत मामलों में अगले दिन आपकी इच्छा "
             "खुद खत्म हो जाएगी, और आपका कीमती पैसा बच जाएगा।"
+        ),
+    },
+    {
+        "topic": "Never depend on a single income source",
+        "search": "laptop work finance",
+        "script": (
+            "सिर्फ एक नौकरी या एक कमाई के भरोसे रहना, "
+            "आज के समय में सबसे बड़ा खतरा क्यों है?\n"
+            "अगर किसी वजह से वह एक रास्ता बंद हो जाए, "
+            "तो पूरा परिवार आर्थिक संकट में आ जाता है।\n"
+            "समझदार लोग अपनी मुख्य कमाई के साथ-साथ, "
+            "एक स्किल या निवेश से दूसरी आय तैयार करते हैं।\n"
+            "अगर आप भी आर्थिक आजादी चाहते हैं, "
+            "तो आज ही अपनी कमाई का दूसरा रास्ता बनाना शुरू करें।"
         ),
     },
 ]
 
 
 def extract_json_object(text):
-    cleaned = text.replace("```json", "").replace("```", "").strip()
+    cleaned = text.replace("```json", "")
+    cleaned = cleaned.replace("```", "").strip()
     match = re.search(r"\{.*\}", cleaned, re.DOTALL)
     if match:
         cleaned = match.group(0)
@@ -129,25 +155,30 @@ def extract_json_object(text):
 def get_ai_content(used_topics):
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
-        avail = [b for b in backup_data if b["topic"] not in used_topics]
+        print("GEMINI_API_KEY missing in Secrets")
+        avail = [
+            b for b in backup_data if b["topic"] not in used_topics
+        ]
         return random.choice(avail or backup_data)
 
-    avoid_text = ", ".join(used_topics[-40:]) if used_topics else "none"
+    avoid_text = (
+        ", ".join(used_topics[-40:]) if used_topics else "none"
+    )
     prompt = (
         "You are a viral Hindi YouTube Shorts scriptwriter for "
-        "'Money Mind Hindi'. Generate a fresh, high-retention topic on "
-        "personal finance, money psychology, wealth habits, or business. "
+        "'Money Mind Hindi'. Generate a fresh, high-retention "
+        "topic on personal finance, money psychology, wealth "
+        "habits, or business. "
         f"Do NOT repeat these topics: [{avoid_text}]. "
         "Return ONLY valid JSON with 3 keys: "
         '"topic" (4-6 English words), '
-        '"search" (3 English keywords starting with 3d render, e.g. '
-        '"3d render gold coins"), '
+        '"search" (2-3 English stock video keywords), '
         '"script" (4 short Hindi paragraphs separated by \\n, '
-        "70 to 82 Hindi words in Devanagari, include 1-2 digits like "
-        "20%, 80%, 1%, or 24 for visual popups). "
+        "70 to 82 Hindi words in Devanagari only, 28-36s). "
         "Paragraph 1 MUST be a curiosity hook question. "
         "Paragraph 4 MUST loop back to Paragraph 1. "
-        "Use commas (,) for natural pauses. No emojis."
+        "Use natural commas (,) where a human pauses. "
+        "No emojis, no English words inside script."
     )
 
     models = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
@@ -159,22 +190,33 @@ def get_ai_content(used_topics):
             r = requests.post(url, json=payload, timeout=25)
             res_json = r.json()
             if "candidates" not in res_json:
+                print(f"{model} error:", res_json)
                 continue
             cand = res_json["candidates"][0]["content"]["parts"][0]
-            parsed = extract_json_object(cand["text"].strip())
-            script = parsed.get("script", "").replace("*", "").strip()
-            lines = [l.strip() for l in script.split("\n") if l.strip()]
+            raw_text = cand["text"].strip()
+            parsed = extract_json_object(raw_text)
+            script = parsed.get("script", "")
+            script = script.replace("*", "").strip()
+            lines = [
+                l.strip() for l in script.split("\n") if l.strip()
+            ]
             if len(lines) >= 3 and len(script.split()) >= 45:
                 print("AI Script generated using:", model)
                 return {
-                    "topic": parsed.get("topic", "Wealth mindset secret"),
-                    "search": parsed.get("search", "3d render finance"),
+                    "topic": parsed.get(
+                        "topic", "Wealth mindset secret"
+                    ),
+                    "search": parsed.get(
+                        "search", "money business success"
+                    ),
                     "script": "\n".join(lines[:4]),
                 }
         except Exception as e:
-            print(f"{model} error:", e)
+            print(f"{model} parse/network error:", e)
 
-    avail = [b for b in backup_data if b["topic"] not in used_topics]
+    avail = [
+        b for b in backup_data if b["topic"] not in used_topics
+    ]
     return random.choice(avail or backup_data)
 
 
@@ -226,11 +268,11 @@ def generate_ambient_bgm(duration, fps=44100):
 def download_pixabay_clips(api_key, primary_query, count=8):
     queries = [
         primary_query,
-        "3d render gold coins",
-        "abstract 3d dark geometric",
-        "3d finance chart graph",
-        "3d animation technology dark",
         "money finance business",
+        "city night lights",
+        "businessman working office",
+        "luxury lifestyle success",
+        "gold coins wealth",
     ]
     downloaded = []
     used_ids = set()
@@ -261,7 +303,8 @@ def download_pixabay_clips(api_key, primary_query, count=8):
                 )
                 if v_info and v_info.get("url"):
                     fname = f"clip_{len(downloaded)}.mp4"
-                    data = requests.get(v_info["url"], timeout=35).content
+                    v_url = v_info["url"]
+                    data = requests.get(v_url, timeout=35).content
                     with open(fname, "wb") as f:
                         f.write(data)
                     if os.path.getsize(fname) > 50000:
@@ -301,9 +344,7 @@ def format_vertical_clip(clip_path, target_duration):
             y_center=h / 2,
             height=new_h,
         )
-    vc = vc.resize((1080, 1920))
-    # Subtle 3D-style smooth zoom-in motion
-    return vc.resize(lambda t: 1.0 + 0.06 * (t / max(0.1, target_duration)))
+    return vc.resize((1080, 1920))
 
 
 def make_header_badge():
@@ -317,8 +358,8 @@ def make_header_badge():
     draw.rounded_rectangle(
         [320, 30, 760, 96],
         radius=32,
-        fill=(15, 15, 22, 195),
-        outline=(255, 215, 0, 210),
+        fill=(15, 15, 22, 185),
+        outline=(255, 215, 0, 200),
         width=2,
     )
     draw.text(
@@ -331,117 +372,5 @@ def make_header_badge():
     return np.array(img)
 
 
-def make_stat_card(stat_label):
-    img = Image.new("RGBA", (1080, 320), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    font_path = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
-    try:
-        big_font = ImageFont.truetype(font_path, 118)
-        sub_font = ImageFont.truetype(font_path, 28)
-    except Exception:
-        big_font = ImageFont.load_default()
-        sub_font = big_font
-    # 3D layered shadow + glowing gold card
-    draw.rounded_rectangle(
-        [278, 48, 818, 278],
-        radius=42,
-        fill=(0, 0, 0, 160),
-    )
-    draw.rounded_rectangle(
-        [265, 35, 805, 265],
-        radius=42,
-        fill=(22, 26, 42, 225),
-        outline=(255, 215, 0, 240),
-        width=4,
-    )
-    draw.text(
-        (535, 135),
-        stat_label,
-        fill="#FFD700",
-        font=big_font,
-        anchor="mm",
-    )
-    draw.text(
-        (535, 222),
-        "KEY NUMBER",
-        fill="#A5B4FC",
-        font=sub_font,
-        anchor="mm",
-    )
-    return np.array(img)
-
-
 def make_subtitle_frame(phrase, font, highlight=True):
     img = Image.new("RGBA", (1080, 340), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    bbox = draw.textbbox((0, 0), phrase, font=font, stroke_width=4)
-    tw = bbox[2] - bbox[0]
-    th = bbox[3] - bbox[1]
-    pad_x = 46
-    pad_y = 28
-    x1 = max(30, 540 - tw // 2 - pad_x)
-    x2 = min(1050, 540 + tw // 2 + pad_x)
-    y1 = max(20, 170 - th // 2 - pad_y)
-    y2 = min(320, 170 + th // 2 + pad_y)
-    draw.rounded_rectangle(
-        [x1, y1, x2, y2],
-        radius=24,
-        fill=(8, 8, 14, 215),
-    )
-    text_color = "#FFD700" if highlight else "#FFFFFF"
-    draw.text(
-        (540, 170),
-        phrase,
-        fill=text_color,
-        font=font,
-        anchor="mm",
-        stroke_width=4,
-        stroke_fill="#000000",
-    )
-    return np.array(img)
-
-
-used_topics = load_history()
-content = get_ai_content(used_topics)
-full_script = content["script"]
-paragraphs = [p.strip() for p in full_script.split("\n") if p.strip()]
-voice_text = " ".join(paragraphs)
-
-part_files = asyncio.run(generate_expressive_voice(paragraphs))
-
-audio_segments = []
-timed_subs = []
-stat_popups = []
-cursor = 0.0
-pause_dur = 0.28
-
-for idx, (p_text, p_file) in enumerate(zip(paragraphs, part_files)):
-    seg_clip = AudioFileClip(p_file)
-    seg_dur = seg_clip.duration
-    audio_segments.append(seg_clip)
-
-    num_match = re.search(r"\b\d+%?", p_text)
-    if num_match:
-        stat_popups.append((num_match.group(0), cursor + 0.15, seg_dur * 0.85))
-
-    words = p_text.split()
-    chunks = [" ".join(words[i : i + 3]) for i in range(0, len(words), 3)]
-    weights = [max(4, len(c.replace(" ", ""))) for c in chunks]
-    total_w = sum(weights)
-    for c, w in zip(chunks, weights):
-        c_dur = (w / total_w) * seg_dur
-        timed_subs.append((c, cursor, max(0.2, c_dur)))
-        cursor += c_dur
-
-    if idx < len(paragraphs) - 1:
-        audio_segments.append(make_silence_clip(pause_dur))
-        cursor += pause_dur
-
-voice_audio = concatenate_audioclips(audio_segments)
-total_duration = voice_audio.duration + 0.3
-
-num_scenes = 8
-scene_duration = total_duration / num_scenes
-
-pixabay_key = os.environ.get("PIXABAY_API_KEY", "").strip()
-raw
