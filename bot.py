@@ -156,12 +156,11 @@ def get_ai_content(used_topics):
     return random.choice(available or backup_data)
 
 async def generate_expressive_voice(paragraphs):
-    # Varying rate and pitch per paragraph creates human-like intonation and pacing
     styles = [
-        {"rate": "+5%", "pitch": "+3Hz"},   # Engaging curiosity hook
-        {"rate": "+1%", "pitch": "+0Hz"},   # Clear explanation
-        {"rate": "+2%", "pitch": "+1Hz"},   # Insightful contrast
-        {"rate": "-2%", "pitch": "-2Hz"}    # Thoughtful, impactful takeaway
+        {"rate": "+5%", "pitch": "+3Hz"},
+        {"rate": "+1%", "pitch": "+0Hz"},
+        {"rate": "+2%", "pitch": "+1Hz"},
+        {"rate": "-2%", "pitch": "-2Hz"}
     ]
     part_files = []
     for idx, text in enumerate(paragraphs):
@@ -240,30 +239,4 @@ def format_vertical_clip(clip_path, target_duration):
     current_ratio = w / h
     if current_ratio > target_ratio:
         new_w = int(h * target_ratio)
-        vc = vc.crop(x_center=w / 2, width=new_w, y_center=h / 2, height=h)
-    else:
-        new_h = int(w / target_ratio)
-        vc = vc.crop(x_center=w / 2, width=w, y_center=h / 2, height=new_h)
-    return vc.resize((1080, 1920))
-
-def make_header_badge():
-    img = Image.new("RGBA", (1080, 140), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    try:
-        badge_font = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", 34)
-    except Exception:
-        badge_font = ImageFont.load_default()
-    draw.rounded_rectangle([320, 30, 760, 96], radius=32, fill=(15, 15, 22, 185), outline=(255, 215, 0, 200), width=2)
-    draw.text((540, 63), "MONEY MIND HINDI", fill="#FFD700", font=badge_font, anchor="mm")
-    return np.array(img)
-
-def make_subtitle_frame(phrase, font, highlight=True):
-    img = Image.new("RGBA", (1080, 340), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    bbox = draw.textbbox((0, 0), phrase, font=font, stroke_width=4)
-    tw = bbox[2] - bbox[0]
-    th = bbox[3] - bbox[1]
-    pad_x, pad_y = 46, 28
-    x1 = max(30, 540 - tw // 2 - pad_x)
-    x2 = min(1050, 540 + tw // 2 + pad_x)
-    y1 = max(20, 170
+        vc = vc.crop(x_
