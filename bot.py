@@ -36,7 +36,8 @@ def get_ai_script():
         "practical money and wealth habit used by self-made people",
         "powerful self-discipline rule that changes life in 30 days",
         "focus and productivity secret of successful leaders",
-        "mindset shift to overcome overthinking and fear"
+        "mindset shift to overcome overthinking and fear",
+        "why silent people are more powerful and respected in society"
     ]
     chosen_topic = random.choice(topics)
     prompt = (
@@ -44,23 +45,25 @@ def get_ai_script():
         "Start with a strong curiosity hook in the first sentence. "
         "Write strictly 4 short paragraphs (each 18 to 24 words, total 75 to 90 Hindi words). "
         "Separate each paragraph with a single newline character. "
-        "Use natural conversational Hindi (Devanagari script only) with proper commas and full stops for natural voice pauses. "
+        "Use natural conversational Hindi (Devanagari script only) with proper commas and full stops. "
         "Return ONLY the 4 Hindi paragraphs, no English, no emojis, no headings or quotes."
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-    try:
-        r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=25)
-        data = r.json()
-        if "candidates" not in data:
-            print("Gemini API response issue:", data)
-            return random.choice(backup_scripts)
-        script = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-        script = script.replace('"', '').replace("'", "").replace("*", "").strip()
-        lines = [line.strip() for line in script.split("\n") if line.strip()]
-        if len(lines) >= 3 and len(script.split()) >= 50:
-            return "\n".join(lines[:4])
-    except Exception as e:
-        print("AI fallback used:", e)
+    models = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        try:
+            r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=25)
+            data = r.json()
+            if "candidates" not in data:
+                print(f"{model} error:", data)
+                continue
+            script = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+            script = script.replace('"', '').replace("'", "").replace("*", "").strip()
+            lines = [line.strip() for line in script.split("\n") if line.strip()]
+            if len(lines) >= 3 and len(script.split()) >= 45:
+                return "\n".join(lines[:4])
+        except Exception as e:
+            print(f"{model} exception:", e)
     return random.choice(backup_scripts)
 
 def download_pixabay_clips(api_key, count=4):
@@ -144,15 +147,13 @@ full_script = get_ai_script()
 paragraphs = [p.strip() for p in full_script.split("\n") if p.strip()]
 voice_text = " ".join(paragraphs)
 
-# Natural pauses and deeper pitch so voice does not sound robotic
-spoken_text = " ... ".join(paragraphs)
-
+# Natural female Hindi voice at normal pitch & speed (sounds much more human)
 async def make_voice():
     await edge_tts.Communicate(
-        spoken_text,
-        "hi-IN-MadhurNeural",
+        voice_text,
+        "hi-IN-SwaraNeural",
         rate="+0%",
-        pitch="-3Hz"
+        pitch="+0Hz"
     ).save("voice.mp3")
 
 asyncio.run(make_voice())
@@ -185,7 +186,6 @@ for idx in range(len(paragraphs)):
 
 base_video = concatenate_videoclips(bg_clips, method="compose")
 
-# Larger, clearer 3-word dynamic subtitles
 words = voice_text.split()
 chunks = [" ".join(words[i:i+3]) for i in range(0, len(words), 3)]
 chunk_dur = total_duration / max(1, len(chunks))
@@ -202,7 +202,6 @@ for i, chunk in enumerate(chunks):
     )
     sub_clips.append(sc)
 
-# Mix voice + soft background music
 final_audio = voice_audio
 music_path = get_bg_music()
 if music_path:
