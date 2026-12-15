@@ -2,6 +2,11 @@
 import os, re, json, random, asyncio, requests, edge_tts
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+
+# Fix for Pillow 10+ compatibility with MoviePy 1.0.3
+if not hasattr(Image, "ANTIALIAS"):
+    Image.ANTIALIAS = Image.Resampling.LANCZOS
+
 from moviepy.editor import (
     VideoFileClip, ImageClip, AudioFileClip, ColorClip,
     CompositeVideoClip, CompositeAudioClip, concatenate_videoclips
@@ -122,7 +127,7 @@ def get_ai_content(used_topics):
         "Use natural spoken Hindi with commas and full stops. No emojis, no English words inside script)."
     )
 
-    models = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    models = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         try:
@@ -136,6 +141,7 @@ def get_ai_content(used_topics):
             script = parsed.get("script", "").replace("*", "").strip()
             lines = [l.strip() for l in script.split("\n") if l.strip()]
             if len(lines) >= 3 and len(script.split()) >= 45:
+                print("AI Script generated successfully using:", model)
                 return {
                     "topic": parsed.get("topic", "Wealth mindset secret"),
                     "search": parsed.get("search", "money business success"),
@@ -182,7 +188,7 @@ def generate_ambient_bgm(duration, fps=44100):
         wave[:fade_len] *= np.linspace(0, 1, fade_len)
         wave[-fade_len:] *= np.linspace(1, 0, fade_len)
     stereo = np.column_stack([wave, wave])
-    return AudioArrayClip(stereo, fps=fps)
+    return AudioArrayClip(stereo, fps=fps).set_duration(duration)
 
 def download_pixabay_clips(api_key, primary_query, count=8):
     queries = [primary_query, "money finance business", "city night lights", "businessman working office", "luxury lifestyle success", "gold coins wealth"]
@@ -279,7 +285,6 @@ voice_audio = AudioFileClip("voice.mp3")
 speech_duration = voice_audio.duration
 total_duration = speech_duration + 0.3
 
-# 8 rapid scene cuts (~3.5 to 4.5s each) for high retention
 num_scenes = 8
 scene_duration = total_duration / num_scenes
 
@@ -323,16 +328,15 @@ for i, (phrase, start_t, dur_t) in enumerate(timed_subs):
     sub_clips.append(sc)
 
 bgm = generate_ambient_bgm(total_duration)
-final_audio = CompositeAudioClip([voice_audio, bgm])
+final_audio = CompositeAudioClip([voice_audio, bgm]).set_duration(total_duration)
 
-final_video = CompositeVideoClip([base_video, dark_tint, header_clip] + sub_clips).set_audio(final_audio)
+final_video = CompositeVideoClip([base_video, dark_tint, header_clip] + sub_clips).set_audio(final_audio).set_duration(total_duration)
 final_video.write_videofile("short.mp4", fps=24, codec="libx264", audio_codec="aac", verbose=False, logger=None)
 
 token_info = json.loads(os.environ["TOKEN_JSON"])
 creds = Credentials.from_authorized_user_info(token_info, ["https://www.googleapis.com/auth/youtube.upload"])
 youtube = build("youtube", "v3", credentials=creds)
 
-# Clean, concise 45-52 char hook title with #shorts
 clean_hook = paragraphs[0][:50].rstrip("।?., ")
 hook_title = f"{clean_hook} #shorts"
 
