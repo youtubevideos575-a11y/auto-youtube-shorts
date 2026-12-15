@@ -1,100 +1,227 @@
 
-import os, json, random, asyncio, requests, edge_tts
+import os, re, json, random, asyncio, requests, edge_tts
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from moviepy.editor import (
-    VideoFileClip, ImageClip, AudioFileClip,
+    VideoFileClip, ImageClip, AudioFileClip, ColorClip,
     CompositeVideoClip, CompositeAudioClip, concatenate_videoclips
 )
-from moviepy.audio.fx.all import audio_loop, volumex
+from moviepy.audio.AudioClip import AudioArrayClip
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-backup_scripts = [
-    (
-        "क्या आप जानते हैं कि दुनिया के सबसे सफल लोगों में एक आदत बिल्कुल समान होती है?\n"
-        "वे कभी भी सुबह उठते ही अपना मोबाइल फोन नहीं छूते, बल्कि अपने दिन के सबसे जरूरी लक्ष्य तय करते हैं।\n"
-        "जब आप सुबह का पहला घंटा बिना किसी भटकाव के खुद को देते हैं, तो आपकी काम करने की ताकत दोगुनी हो जाती है।\n"
-        "आज से ही इस छोटे से नियम को अपनाएं और खुद अपनी जिंदगी में बड़ा बदलाव देखें।"
-    ),
-    (
-        "अमीर और कामयाब बनने का एक ऐसा नियम जो निन्यानवे प्रतिशत लोग नजरअंदाज कर देते हैं।\n"
-        "ज्यादातर लोग पैसा आते ही सबसे पहले दिखावे की चीजें खरीदते हैं और जो बचता है उसे बचाते हैं।\n"
-        "लेकिन समझदार लोग अपनी कमाई का कम से कम बीस प्रतिशत हिस्सा पहले निवेश करते हैं और फिर खर्च चलाते हैं।\n"
-        "अगर आप भी आज से यह आदत डाल लें, तो आने वाले कुछ ही सालों में आपकी जिंदगी पूरी तरह बदल जाएगी।"
-    )
+HISTORY_FILE = "used_topics.json"
+
+def load_history():
+    if os.path.exists(HISTORY_FILE):
+        try:
+            with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list):
+                    return data
+        except Exception:
+            pass
+    return []
+
+def save_history(history_list):
+    try:
+        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(history_list[-200:], f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print("History save warning:", e)
+
+backup_data = [
+    {
+        "topic": "20 percent savings rule before spending",
+        "search": "money finance business",
+        "script": (
+            "निन्यानवे प्रतिशत लोग पैसा कमाने के बाद भी जीवन भर गरीब क्यों रह जाते हैं?\n"
+            "क्योंकि वे पहले अपने शौक और दिखावे पर खर्च करते हैं और जो बचता है उसे बचाने की सोचते हैं।\n"
+            "लेकिन अमीर लोग कमाई आते ही सबसे पहले बीस प्रतिशत हिस्सा निवेश करते हैं और बाकी में खर्च चलाते हैं।\n"
+            "यही वजह है कि समय के साथ अमीर और अमीर होता जाता है, जबकि बाकी लोग वही गलती दोहराते रहते हैं।"
+        )
+    },
+    {
+        "topic": "Silent confidence and respect psychology",
+        "search": "businessman suit office",
+        "script": (
+            "कम बोलने वाले लोग समाज में सबसे ज्यादा ताकतवर और समझदार क्यों माने जाते हैं?\n"
+            "जब आप हर बात पर तुरंत प्रतिक्रिया नहीं देते, तो सामने वाला आपकी हर बात को गंभीरता से लेता है।\n"
+            "ज्यादा बोलने से अक्सर आपकी योजनाएं और कमजोरियां दूसरों के सामने खुल जाती हैं।\n"
+            "इसलिए अगली बार बोलने से पहले दो सेकंड रुकें, क्योंकि आपकी चुप्पी ही आपकी सबसे बड़ी ताकत बनेगी।"
+        )
+    },
+    {
+        "topic": "Why rich people buy assets not liabilities",
+        "search": "luxury city investment",
+        "script": (
+            "अमीर और गरीब की सोच में वह कौन सा एक अंतर है जो उनकी पूरी जिंदगी बदल देता है?\n"
+            "गरीब व्यक्ति कमाते ही महंगे फोन और दिखावे की चीजें खरीदता है जो उसकी जेब से पैसा निकालती हैं।\n"
+            "वहीं अमीर व्यक्ति पहले ऐसी संपत्ति बनाता है जो सोते समय भी उसकी जेब में पैसा डालती रहे।\n"
+            "अब अगली बार कुछ भी खरीदने से पहले खुद से पूछें कि यह आपकी कमाई बढ़ाएगा या फिर जेब खाली करेगा।"
+        )
+    },
+    {
+        "topic": "Power of compounding small daily habits",
+        "search": "clock time success",
+        "script": (
+            "हर दिन सिर्फ एक प्रतिशत सुधार करने से एक साल में आपकी जिंदगी कितनी बदल सकती है?\n"
+            "ज्यादातर लोग एक ही दिन में बड़ा बदलाव चाहते हैं और दो दिन बाद हार मान लेते हैं।\n"
+            "लेकिन जब आप रोज थोड़ा सीखते और बचत करते हैं, तो चक्रवृद्धि का नियम आपको सबसे आगे ले जाता है।\n"
+            "छोटे कदमों को कभी कम मत आंकिए, क्योंकि यही रोज के छोटे कदम एक दिन बड़ी कामयाबी बनते हैं।"
+        )
+    },
+    {
+        "topic": "24 hour rule before impulsive buying",
+        "search": "shopping wallet money",
+        "script": (
+            "फिजूलखर्ची रोकने का एक ऐसा मनोवैज्ञानिक नियम जो आपका हजारों रुपया बचा सकता है।\n"
+            "जब भी ऑनलाइन या बाजार में कोई महंगी चीज खरीदने का मन करे, तो उसे तुरंत मत खरीदिए।\n"
+            "पूरे चौबीस घंटे रुकिए और सोचिए कि क्या आपको सच में इसकी जरूरत है या यह सिर्फ दिखावा है।\n"
+            "अस्सी प्रतिशत मामलों में अगले दिन आपकी इच्छा खुद खत्म हो जाएगी और आपका कीमती पैसा बच जाएगा।"
+        )
+    },
+    {
+        "topic": "Never depend on a single income source",
+        "search": "laptop work finance",
+        "script": (
+            "सिर्फ एक नौकरी या एक कमाई के भरोसे रहना आज के समय में सबसे बड़ा खतरा क्यों है?\n"
+            "अगर किसी वजह से वह एक रास्ता बंद हो जाए, तो पूरा परिवार आर्थिक संकट में आ जाता है।\n"
+            "समझदार लोग अपनी मुख्य कमाई के साथ-साथ एक स्किल या निवेश से दूसरी आय तैयार करते हैं।\n"
+            "अगर आप भी आर्थिक आजादी चाहते हैं, तो आज ही अपनी कमाई का दूसरा रास्ता बनाना शुरू करें।"
+        )
+    }
 ]
 
-def get_ai_script():
+def extract_json_object(text):
+    cleaned = text.replace("```json", "").replace("```", "").strip()
+    match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    if match:
+        cleaned = match.group(0)
+    return json.loads(cleaned, strict=False)
+
+def get_ai_content(used_topics):
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
-        print("GEMINI_API_KEY missing in environment")
-        return random.choice(backup_scripts)
-    topics = [
-        "psychology secret about human confidence and respect",
-        "practical money and wealth habit used by self-made people",
-        "powerful self-discipline rule that changes life in 30 days",
-        "focus and productivity secret of successful leaders",
-        "mindset shift to overcome overthinking and fear",
-        "why silent people are more powerful and respected in society"
-    ]
-    chosen_topic = random.choice(topics)
+        print("GEMINI_API_KEY missing in Secrets")
+        available = [b for b in backup_data if b["topic"] not in used_topics]
+        return random.choice(available or backup_data)
+
+    avoid_text = ", ".join(used_topics[-40:]) if used_topics else "none"
     prompt = (
-        f"Write an engaging, hook-driven Hindi script for a 30 to 40 second YouTube Short on: {chosen_topic}. "
-        "Start with a strong curiosity hook in the first sentence. "
-        "Write strictly 4 short paragraphs (each 18 to 24 words, total 75 to 90 Hindi words). "
-        "Separate each paragraph with a single newline character. "
-        "Use natural conversational Hindi (Devanagari script only) with proper commas and full stops. "
-        "Return ONLY the 4 Hindi paragraphs, no English, no emojis, no headings or quotes."
+        "You are a viral Hindi YouTube Shorts scriptwriter for 'Money Mind Hindi'. "
+        "Generate a fresh, high-retention topic on personal finance, money psychology, wealth habits, or business mindset. "
+        f"Do NOT repeat any of these previous topics: [{avoid_text}]. "
+        "Return ONLY a valid JSON object with exactly 3 keys: "
+        '"topic" (short English topic name, 4-6 words), '
+        '"search" (2-3 English keywords for stock video search like "money finance", "businessman office", "luxury city", "stock market chart"), '
+        '"script" (4 short Hindi paragraphs separated by \\n, total 70 to 82 Hindi words in Devanagari only so the video stays 28-36 seconds. '
+        "Paragraph 1 MUST be a scroll-stopping curiosity hook question in the first 3 seconds. "
+        "Paragraph 4 MUST connect back to Paragraph 1 to create a seamless rewatch loop. "
+        "Use natural spoken Hindi with commas and full stops. No emojis, no English words inside script)."
     )
+
     models = ["gemini-2.5-flash", "gemini-2.0-flash"]
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         try:
             r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=25)
-            data = r.json()
-            if "candidates" not in data:
-                print(f"{model} error:", data)
+            res_json = r.json()
+            if "candidates" not in res_json:
+                print(f"{model} error:", res_json)
                 continue
-            script = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-            script = script.replace('"', '').replace("'", "").replace("*", "").strip()
-            lines = [line.strip() for line in script.split("\n") if line.strip()]
+            raw_text = res_json["candidates"][0]["content"]["parts"][0]["text"].strip()
+            parsed = extract_json_object(raw_text)
+            script = parsed.get("script", "").replace("*", "").strip()
+            lines = [l.strip() for l in script.split("\n") if l.strip()]
             if len(lines) >= 3 and len(script.split()) >= 45:
-                return "\n".join(lines[:4])
+                return {
+                    "topic": parsed.get("topic", "Wealth mindset secret"),
+                    "search": parsed.get("search", "money business success"),
+                    "script": "\n".join(lines[:4])
+                }
         except Exception as e:
-            print(f"{model} exception:", e)
-    return random.choice(backup_scripts)
+            print(f"{model} parse/network error:", e)
 
-def download_pixabay_clips(api_key, count=4):
-    queries = ["success motivation", "city night lights", "nature mountains sunrise", "person working laptop", "running fitness", "luxury lifestyle"]
-    random.shuffle(queries)
+    available = [b for b in backup_data if b["topic"] not in used_topics]
+    return random.choice(available or backup_data)
+
+async def generate_voice(text, output_audio):
+    communicate = edge_tts.Communicate(text, "hi-IN-SwaraNeural", rate="+4%", pitch="+0Hz")
+    await communicate.save(output_audio)
+
+def build_weighted_subtitles(paragraphs, audio_duration):
+    all_chunks = []
+    for p in paragraphs:
+        words = p.split()
+        for i in range(0, len(words), 3):
+            all_chunks.append(" ".join(words[i:i+3]))
+
+    weights = [max(4, len(c.replace(" ", ""))) for c in all_chunks]
+    total_weight = sum(weights)
+    timed_chunks = []
+    cursor = 0.0
+    for chunk, w in zip(all_chunks, weights):
+        dur = (w / total_weight) * audio_duration
+        timed_chunks.append((chunk, cursor, max(0.2, dur)))
+        cursor += dur
+    return timed_chunks
+
+def generate_ambient_bgm(duration, fps=44100):
+    total_samples = int(fps * duration)
+    t = np.linspace(0, duration, total_samples, endpoint=False)
+    freqs = [110.0, 130.81, 164.81, 220.0, 261.63]
+    wave = np.zeros_like(t)
+    for f in freqs:
+        wave += np.sin(2 * np.pi * f * t)
+    swell = 0.65 + 0.35 * np.sin(2 * np.pi * 0.15 * t)
+    wave = (wave / len(freqs)) * swell * 0.038
+    fade_len = min(int(fps * 1.5), total_samples // 4)
+    if fade_len > 0:
+        wave[:fade_len] *= np.linspace(0, 1, fade_len)
+        wave[-fade_len:] *= np.linspace(1, 0, fade_len)
+    stereo = np.column_stack([wave, wave])
+    return AudioArrayClip(stereo, fps=fps)
+
+def download_pixabay_clips(api_key, primary_query, count=8):
+    queries = [primary_query, "money finance business", "city night lights", "businessman working office", "luxury lifestyle success", "gold coins wealth"]
     downloaded = []
+    used_ids = set()
     if not api_key:
         return downloaded
     for q in queries:
         if len(downloaded) >= count:
             break
         try:
-            url = f"https://pixabay.com/api/videos/?key={api_key}&q={requests.utils.quote(q)}&per_page=10&safesearch=true"
+            page = random.randint(1, 2)
+            url = f"https://pixabay.com/api/videos/?key={api_key}&q={requests.utils.quote(q)}&per_page=15&page={page}&safesearch=true"
             res = requests.get(url, timeout=20).json()
             hits = res.get("hits", [])
             random.shuffle(hits)
             for hit in hits:
+                vid_id = hit.get("id")
+                if vid_id in used_ids:
+                    continue
                 videos = hit.get("videos", {})
-                vid_info = videos.get("medium") or videos.get("small")
+                vid_info = videos.get("medium") or videos.get("small") or videos.get("large")
                 if vid_info and vid_info.get("url"):
                     fname = f"clip_{len(downloaded)}.mp4"
                     with open(fname, "wb") as f:
-                        f.write(requests.get(vid_info["url"], timeout=30).content)
-                    downloaded.append(fname)
-                    break
+                        f.write(requests.get(vid_info["url"], timeout=35).content)
+                    if os.path.getsize(fname) > 50000:
+                        used_ids.add(vid_id)
+                        downloaded.append(fname)
+                    if len(downloaded) >= count:
+                        break
         except Exception as e:
             print("Pixabay video error:", e)
     return downloaded
 
 def format_vertical_clip(clip_path, target_duration):
     vc = VideoFileClip(clip_path).without_audio()
+    if not vc.duration or vc.duration <= 0.2:
+        raise ValueError("Invalid video duration")
     if vc.duration < target_duration:
         loops = int(target_duration // vc.duration) + 1
         vc = concatenate_videoclips([vc] * loops)
@@ -110,121 +237,120 @@ def format_vertical_clip(clip_path, target_duration):
         vc = vc.crop(x_center=w / 2, width=w, y_center=h / 2, height=new_h)
     return vc.resize((1080, 1920))
 
+def make_header_badge():
+    img = Image.new("RGBA", (1080, 140), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    try:
+        badge_font = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", 34)
+    except Exception:
+        badge_font = ImageFont.load_default()
+    draw.rounded_rectangle([320, 30, 760, 96], radius=32, fill=(15, 15, 22, 185), outline=(255, 215, 0, 200), width=2)
+    draw.text((540, 63), "MONEY MIND HINDI", fill="#FFD700", font=badge_font, anchor="mm")
+    return np.array(img)
+
 def make_subtitle_frame(phrase, font, highlight=True):
     img = Image.new("RGBA", (1080, 340), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    bbox = draw.textbbox((0, 0), phrase, font=font)
+    bbox = draw.textbbox((0, 0), phrase, font=font, stroke_width=4)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
-    pad_x, pad_y = 48, 30
+    pad_x, pad_y = 46, 28
     x1 = max(30, 540 - tw // 2 - pad_x)
     x2 = min(1050, 540 + tw // 2 + pad_x)
     y1 = max(20, 170 - th // 2 - pad_y)
     y2 = min(320, 170 + th // 2 + pad_y)
-    draw.rounded_rectangle([x1, y1, x2, y2], radius=26, fill=(10, 10, 16, 220))
+    draw.rounded_rectangle([x1, y1, x2, y2], radius=24, fill=(8, 8, 14, 215))
     text_color = "#FFD700" if highlight else "#FFFFFF"
-    draw.text((540, 170), phrase, fill=text_color, font=font, anchor="mm")
+    draw.text(
+        (540, 170), phrase, fill=text_color, font=font,
+        anchor="mm", stroke_width=4, stroke_fill="#000000"
+    )
     return np.array(img)
 
-def get_bg_music():
-    music_urls = [
-        "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3",
-        "https://cdn.pixabay.com/download/audio/2022/03/15/audio_8cb749d484.mp3",
-        "https://cdn.pixabay.com/download/audio/2021/11/25/audio_91b32e02f9.mp3"
-    ]
-    random.shuffle(music_urls)
-    for m_url in music_urls:
-        try:
-            r = requests.get(m_url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
-            if r.status_code == 200 and len(r.content) > 50000:
-                open("bg_music.mp3", "wb").write(r.content)
-                return "bg_music.mp3"
-        except Exception as e:
-            print("Music fetch retry:", e)
-    return None
-
-full_script = get_ai_script()
+used_topics = load_history()
+content = get_ai_content(used_topics)
+full_script = content["script"]
 paragraphs = [p.strip() for p in full_script.split("\n") if p.strip()]
 voice_text = " ".join(paragraphs)
 
-# Natural female Hindi voice at normal pitch & speed (sounds much more human)
-async def make_voice():
-    await edge_tts.Communicate(
-        voice_text,
-        "hi-IN-SwaraNeural",
-        rate="+0%",
-        pitch="+0Hz"
-    ).save("voice.mp3")
-
-asyncio.run(make_voice())
+asyncio.run(generate_voice(voice_text, "voice.mp3"))
 
 voice_audio = AudioFileClip("voice.mp3")
-total_duration = voice_audio.duration + 0.4
-part_duration = total_duration / len(paragraphs)
+speech_duration = voice_audio.duration
+total_duration = speech_duration + 0.3
+
+# 8 rapid scene cuts (~3.5 to 4.5s each) for high retention
+num_scenes = 8
+scene_duration = total_duration / num_scenes
 
 pixabay_key = os.environ.get("PIXABAY_API_KEY", "").strip()
-raw_clips = download_pixabay_clips(pixabay_key, count=len(paragraphs))
+raw_clips = download_pixabay_clips(pixabay_key, content["search"], count=num_scenes)
 
 bg_clips = []
-for idx in range(len(paragraphs)):
-    if idx < len(raw_clips):
+for idx in range(num_scenes):
+    if raw_clips:
+        clip_file = raw_clips[idx % len(raw_clips)]
         try:
-            bg_clips.append(format_vertical_clip(raw_clips[idx], part_duration))
+            bg_clips.append(format_vertical_clip(clip_file, scene_duration))
             continue
         except Exception as e:
             print("Clip format fallback:", e)
     bg_file = f"fallback_{idx}.jpg"
     try:
         open(bg_file, "wb").write(requests.get(f"https://picsum.photos/1080/1920?random={random.randint(1,9999)}", timeout=15).content)
-        img = Image.open(bg_file).convert("RGBA")
+        img = Image.open(bg_file).convert("RGB")
     except Exception:
-        img = Image.new("RGBA", (1080, 1920), (15, 22, 38, 255))
-    overlay = Image.new("RGBA", img.size, (0, 0, 0, 140))
-    img = Image.alpha_composite(img, overlay).convert("RGB")
+        img = Image.new("RGB", (1080, 1920), (15, 22, 38))
     img.save(bg_file)
-    bg_clips.append(ImageClip(bg_file).set_duration(part_duration))
+    bg_clips.append(ImageClip(bg_file).set_duration(scene_duration))
 
 base_video = concatenate_videoclips(bg_clips, method="compose")
+dark_tint = ColorClip(size=(1080, 1920), color=(0, 0, 0)).set_opacity(0.32).set_duration(total_duration)
+header_clip = ImageClip(make_header_badge(), ismask=False).set_duration(total_duration).set_position(("center", 110))
 
-words = voice_text.split()
-chunks = [" ".join(words[i:i+3]) for i in range(0, len(words), 3)]
-chunk_dur = total_duration / max(1, len(chunks))
-font = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", 70)
+font = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", 72)
+timed_subs = build_weighted_subtitles(paragraphs, speech_duration)
 
 sub_clips = []
-for i, chunk in enumerate(chunks):
-    frame = make_subtitle_frame(chunk, font, highlight=(i % 2 == 0))
+for i, (phrase, start_t, dur_t) in enumerate(timed_subs):
+    frame = make_subtitle_frame(phrase, font, highlight=(i % 2 == 0))
     sc = (
         ImageClip(frame, ismask=False)
-        .set_start(i * chunk_dur)
-        .set_duration(chunk_dur)
+        .set_start(start_t)
+        .set_duration(dur_t)
         .set_position(("center", 1220))
     )
     sub_clips.append(sc)
 
-final_audio = voice_audio
-music_path = get_bg_music()
-if music_path:
-    try:
-        bgm = AudioFileClip(music_path)
-        bgm = audio_loop(bgm, duration=total_duration).fx(volumex, 0.14)
-        final_audio = CompositeAudioClip([voice_audio, bgm])
-    except Exception as e:
-        print("Music mix skipped:", e)
+bgm = generate_ambient_bgm(total_duration)
+final_audio = CompositeAudioClip([voice_audio, bgm])
 
-final_video = CompositeVideoClip([base_video] + sub_clips).set_audio(final_audio)
+final_video = CompositeVideoClip([base_video, dark_tint, header_clip] + sub_clips).set_audio(final_audio)
 final_video.write_videofile("short.mp4", fps=24, codec="libx264", audio_codec="aac", verbose=False, logger=None)
 
 token_info = json.loads(os.environ["TOKEN_JSON"])
 creds = Credentials.from_authorized_user_info(token_info, ["https://www.googleapis.com/auth/youtube.upload"])
 youtube = build("youtube", "v3", credentials=creds)
 
-hook_title = paragraphs[0][:75].rstrip("।?., ") + " #shorts #hindi"
+# Clean, concise 45-52 char hook title with #shorts
+clean_hook = paragraphs[0][:50].rstrip("।?., ")
+hook_title = f"{clean_hook} #shorts"
+
+description_text = (
+    f"{paragraphs[0]}\n\n"
+    f"{voice_text}\n\n"
+    "हर दिन पैसे, बिज़नेस साइकोलॉजी और अमीर बनने की आदतों से जुड़े सटीक फैक्ट्स जानने के लिए "
+    "Money Mind Hindi को सब्सक्राइब जरूर करें।\n\n"
+    "आप इस बारे में क्या सोचते हैं? नीचे कमेंट में बताएं!\n\n"
+    "Disclaimer: यह वीडियो केवल शैक्षिक और सामान्य जानकारी के उद्देश्य से बनाया गया है।\n\n"
+    "#shorts #moneymindhindi #hindifacts #financehindi #motivation"
+)
 
 body = {
     "snippet": {
         "title": hook_title,
-        "description": voice_text + "\n\n#shorts #hindishorts #motivation #psychologyfacts #success #hindifacts",
+        "description": description_text,
+        "tags": ["shorts", "Money Mind Hindi", "hindi facts", "wealth mindset", "psychology facts", "finance hindi"],
         "categoryId": "22"
     },
     "status": {"privacyStatus": "public"}
@@ -236,4 +362,7 @@ res = youtube.videos().insert(
     media_body=MediaFileUpload("short.mp4", chunksize=-1, resumable=True)
 ).execute()
 
-print("Uploaded! Link: https://youtu.be/" + res["id"])
+used_topics.append(content["topic"])
+save_history(used_topics)
+
+print("Uploaded! Topic:", content["topic"], "| Link: https://youtu.be/" + res["id"])
