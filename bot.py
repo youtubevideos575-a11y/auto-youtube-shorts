@@ -9,7 +9,8 @@ if not hasattr(Image, "ANTIALIAS"):
 
 from moviepy.editor import (
     VideoFileClip, ImageClip, AudioFileClip, ColorClip,
-    CompositeVideoClip, CompositeAudioClip, concatenate_videoclips
+    CompositeVideoClip, CompositeAudioClip, concatenate_videoclips,
+    concatenate_audioclips
 )
 from moviepy.audio.AudioClip import AudioArrayClip
 from google.oauth2.credentials import Credentials
@@ -41,9 +42,9 @@ backup_data = [
         "topic": "20 percent savings rule before spending",
         "search": "money finance business",
         "script": (
-            "निन्यानवे प्रतिशत लोग पैसा कमाने के बाद भी जीवन भर गरीब क्यों रह जाते हैं?\n"
-            "क्योंकि वे पहले अपने शौक और दिखावे पर खर्च करते हैं और जो बचता है उसे बचाने की सोचते हैं।\n"
-            "लेकिन अमीर लोग कमाई आते ही सबसे पहले बीस प्रतिशत हिस्सा निवेश करते हैं और बाकी में खर्च चलाते हैं।\n"
+            "निन्यानवे प्रतिशत लोग, पैसा कमाने के बाद भी, जीवन भर गरीब क्यों रह जाते हैं?\n"
+            "क्योंकि वे पहले अपने शौक और दिखावे पर खर्च करते हैं, और जो बचता है, उसे बचाने की सोचते हैं।\n"
+            "लेकिन अमीर लोग, कमाई आते ही सबसे पहले बीस प्रतिशत हिस्सा निवेश करते हैं, और बाकी में खर्च चलाते हैं।\n"
             "यही वजह है कि समय के साथ अमीर और अमीर होता जाता है, जबकि बाकी लोग वही गलती दोहराते रहते हैं।"
         )
     },
@@ -51,9 +52,9 @@ backup_data = [
         "topic": "Silent confidence and respect psychology",
         "search": "businessman suit office",
         "script": (
-            "कम बोलने वाले लोग समाज में सबसे ज्यादा ताकतवर और समझदार क्यों माने जाते हैं?\n"
+            "कम बोलने वाले लोग, समाज में सबसे ज्यादा ताकतवर और समझदार क्यों माने जाते हैं?\n"
             "जब आप हर बात पर तुरंत प्रतिक्रिया नहीं देते, तो सामने वाला आपकी हर बात को गंभीरता से लेता है।\n"
-            "ज्यादा बोलने से अक्सर आपकी योजनाएं और कमजोरियां दूसरों के सामने खुल जाती हैं।\n"
+            "ज्यादा बोलने से, अक्सर आपकी योजनाएं और कमजोरियां दूसरों के सामने खुल जाती हैं।\n"
             "इसलिए अगली बार बोलने से पहले दो सेकंड रुकें, क्योंकि आपकी चुप्पी ही आपकी सबसे बड़ी ताकत बनेगी।"
         )
     },
@@ -61,18 +62,18 @@ backup_data = [
         "topic": "Why rich people buy assets not liabilities",
         "search": "luxury city investment",
         "script": (
-            "अमीर और गरीब की सोच में वह कौन सा एक अंतर है जो उनकी पूरी जिंदगी बदल देता है?\n"
-            "गरीब व्यक्ति कमाते ही महंगे फोन और दिखावे की चीजें खरीदता है जो उसकी जेब से पैसा निकालती हैं।\n"
-            "वहीं अमीर व्यक्ति पहले ऐसी संपत्ति बनाता है जो सोते समय भी उसकी जेब में पैसा डालती रहे।\n"
-            "अब अगली बार कुछ भी खरीदने से पहले खुद से पूछें कि यह आपकी कमाई बढ़ाएगा या फिर जेब खाली करेगा।"
+            "अमीर और गरीब की सोच में, वह कौन सा एक अंतर है जो उनकी पूरी जिंदगी बदल देता है?\n"
+            "गरीब व्यक्ति कमाते ही महंगे फोन और दिखावे की चीजें खरीदता है, जो उसकी जेब से पैसा निकालती हैं।\n"
+            "वहीं अमीर व्यक्ति पहले ऐसी संपत्ति बनाता है, जो सोते समय भी उसकी जेब में पैसा डालती रहे।\n"
+            "अब अगली बार कुछ भी खरीदने से पहले खुद से पूछें, कि यह आपकी कमाई बढ़ाएगा या फिर जेब खाली करेगा।"
         )
     },
     {
         "topic": "Power of compounding small daily habits",
         "search": "clock time success",
         "script": (
-            "हर दिन सिर्फ एक प्रतिशत सुधार करने से एक साल में आपकी जिंदगी कितनी बदल सकती है?\n"
-            "ज्यादातर लोग एक ही दिन में बड़ा बदलाव चाहते हैं और दो दिन बाद हार मान लेते हैं।\n"
+            "हर दिन सिर्फ एक प्रतिशत सुधार करने से, एक साल में आपकी जिंदगी कितनी बदल सकती है?\n"
+            "ज्यादातर लोग एक ही दिन में बड़ा बदलाव चाहते हैं, और दो दिन बाद हार मान लेते हैं।\n"
             "लेकिन जब आप रोज थोड़ा सीखते और बचत करते हैं, तो चक्रवृद्धि का नियम आपको सबसे आगे ले जाता है।\n"
             "छोटे कदमों को कभी कम मत आंकिए, क्योंकि यही रोज के छोटे कदम एक दिन बड़ी कामयाबी बनते हैं।"
         )
@@ -81,19 +82,19 @@ backup_data = [
         "topic": "24 hour rule before impulsive buying",
         "search": "shopping wallet money",
         "script": (
-            "फिजूलखर्ची रोकने का एक ऐसा मनोवैज्ञानिक नियम जो आपका हजारों रुपया बचा सकता है।\n"
+            "फिजूलखर्ची रोकने का एक ऐसा मनोवैज्ञानिक नियम, जो आपका हजारों रुपया बचा सकता है।\n"
             "जब भी ऑनलाइन या बाजार में कोई महंगी चीज खरीदने का मन करे, तो उसे तुरंत मत खरीदिए।\n"
-            "पूरे चौबीस घंटे रुकिए और सोचिए कि क्या आपको सच में इसकी जरूरत है या यह सिर्फ दिखावा है।\n"
-            "अस्सी प्रतिशत मामलों में अगले दिन आपकी इच्छा खुद खत्म हो जाएगी और आपका कीमती पैसा बच जाएगा।"
+            "पूरे चौबीस घंटे रुकिए और सोचिए, कि क्या आपको सच में इसकी जरूरत है या यह सिर्फ दिखावा है।\n"
+            "अस्सी प्रतिशत मामलों में अगले दिन आपकी इच्छा खुद खत्म हो जाएगी, और आपका कीमती पैसा बच जाएगा।"
         )
     },
     {
         "topic": "Never depend on a single income source",
         "search": "laptop work finance",
         "script": (
-            "सिर्फ एक नौकरी या एक कमाई के भरोसे रहना आज के समय में सबसे बड़ा खतरा क्यों है?\n"
+            "सिर्फ एक नौकरी या एक कमाई के भरोसे रहना, आज के समय में सबसे बड़ा खतरा क्यों है?\n"
             "अगर किसी वजह से वह एक रास्ता बंद हो जाए, तो पूरा परिवार आर्थिक संकट में आ जाता है।\n"
-            "समझदार लोग अपनी मुख्य कमाई के साथ-साथ एक स्किल या निवेश से दूसरी आय तैयार करते हैं।\n"
+            "समझदार लोग अपनी मुख्य कमाई के साथ-साथ, एक स्किल या निवेश से दूसरी आय तैयार करते हैं।\n"
             "अगर आप भी आर्थिक आजादी चाहते हैं, तो आज ही अपनी कमाई का दूसरा रास्ता बनाना शुरू करें।"
         )
     }
@@ -122,9 +123,10 @@ def get_ai_content(used_topics):
         '"topic" (short English topic name, 4-6 words), '
         '"search" (2-3 English keywords for stock video search like "money finance", "businessman office", "luxury city", "stock market chart"), '
         '"script" (4 short Hindi paragraphs separated by \\n, total 70 to 82 Hindi words in Devanagari only so the video stays 28-36 seconds. '
-        "Paragraph 1 MUST be a scroll-stopping curiosity hook question in the first 3 seconds. "
+        "Paragraph 1 MUST be a scroll-stopping curiosity hook question. "
         "Paragraph 4 MUST connect back to Paragraph 1 to create a seamless rewatch loop. "
-        "Use natural spoken Hindi with commas and full stops. No emojis, no English words inside script)."
+        "CRITICAL FOR HUMAN VOICE: Use natural commas (,) where a human storyteller pauses for breath, short punchy sentences, and conversational Hindi. "
+        "No emojis, no English words inside script)."
     )
 
     models = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
@@ -153,26 +155,27 @@ def get_ai_content(used_topics):
     available = [b for b in backup_data if b["topic"] not in used_topics]
     return random.choice(available or backup_data)
 
-async def generate_voice(text, output_audio):
-    communicate = edge_tts.Communicate(text, "hi-IN-SwaraNeural", rate="+4%", pitch="+0Hz")
-    await communicate.save(output_audio)
+async def generate_expressive_voice(paragraphs):
+    # Varying rate and pitch per paragraph creates human-like intonation and pacing
+    styles = [
+        {"rate": "+5%", "pitch": "+3Hz"},   # Engaging curiosity hook
+        {"rate": "+1%", "pitch": "+0Hz"},   # Clear explanation
+        {"rate": "+2%", "pitch": "+1Hz"},   # Insightful contrast
+        {"rate": "-2%", "pitch": "-2Hz"}    # Thoughtful, impactful takeaway
+    ]
+    part_files = []
+    for idx, text in enumerate(paragraphs):
+        st = styles[min(idx, len(styles) - 1)]
+        fname = f"voice_part_{idx}.mp3"
+        communicate = edge_tts.Communicate(text, "hi-IN-SwaraNeural", rate=st["rate"], pitch=st["pitch"])
+        await communicate.save(fname)
+        part_files.append(fname)
+    return part_files
 
-def build_weighted_subtitles(paragraphs, audio_duration):
-    all_chunks = []
-    for p in paragraphs:
-        words = p.split()
-        for i in range(0, len(words), 3):
-            all_chunks.append(" ".join(words[i:i+3]))
-
-    weights = [max(4, len(c.replace(" ", ""))) for c in all_chunks]
-    total_weight = sum(weights)
-    timed_chunks = []
-    cursor = 0.0
-    for chunk, w in zip(all_chunks, weights):
-        dur = (w / total_weight) * audio_duration
-        timed_chunks.append((chunk, cursor, max(0.2, dur)))
-        cursor += dur
-    return timed_chunks
+def make_silence_clip(duration=0.28, fps=44100):
+    samples = int(fps * duration)
+    zeros = np.zeros((samples, 2), dtype=np.float32)
+    return AudioArrayClip(zeros, fps=fps).set_duration(duration)
 
 def generate_ambient_bgm(duration, fps=44100):
     total_samples = int(fps * duration)
@@ -263,110 +266,4 @@ def make_subtitle_frame(phrase, font, highlight=True):
     pad_x, pad_y = 46, 28
     x1 = max(30, 540 - tw // 2 - pad_x)
     x2 = min(1050, 540 + tw // 2 + pad_x)
-    y1 = max(20, 170 - th // 2 - pad_y)
-    y2 = min(320, 170 + th // 2 + pad_y)
-    draw.rounded_rectangle([x1, y1, x2, y2], radius=24, fill=(8, 8, 14, 215))
-    text_color = "#FFD700" if highlight else "#FFFFFF"
-    draw.text(
-        (540, 170), phrase, fill=text_color, font=font,
-        anchor="mm", stroke_width=4, stroke_fill="#000000"
-    )
-    return np.array(img)
-
-used_topics = load_history()
-content = get_ai_content(used_topics)
-full_script = content["script"]
-paragraphs = [p.strip() for p in full_script.split("\n") if p.strip()]
-voice_text = " ".join(paragraphs)
-
-asyncio.run(generate_voice(voice_text, "voice.mp3"))
-
-voice_audio = AudioFileClip("voice.mp3")
-speech_duration = voice_audio.duration
-total_duration = speech_duration + 0.3
-
-num_scenes = 8
-scene_duration = total_duration / num_scenes
-
-pixabay_key = os.environ.get("PIXABAY_API_KEY", "").strip()
-raw_clips = download_pixabay_clips(pixabay_key, content["search"], count=num_scenes)
-
-bg_clips = []
-for idx in range(num_scenes):
-    if raw_clips:
-        clip_file = raw_clips[idx % len(raw_clips)]
-        try:
-            bg_clips.append(format_vertical_clip(clip_file, scene_duration))
-            continue
-        except Exception as e:
-            print("Clip format fallback:", e)
-    bg_file = f"fallback_{idx}.jpg"
-    try:
-        open(bg_file, "wb").write(requests.get(f"https://picsum.photos/1080/1920?random={random.randint(1,9999)}", timeout=15).content)
-        img = Image.open(bg_file).convert("RGB")
-    except Exception:
-        img = Image.new("RGB", (1080, 1920), (15, 22, 38))
-    img.save(bg_file)
-    bg_clips.append(ImageClip(bg_file).set_duration(scene_duration))
-
-base_video = concatenate_videoclips(bg_clips, method="compose")
-dark_tint = ColorClip(size=(1080, 1920), color=(0, 0, 0)).set_opacity(0.32).set_duration(total_duration)
-header_clip = ImageClip(make_header_badge(), ismask=False).set_duration(total_duration).set_position(("center", 110))
-
-font = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", 72)
-timed_subs = build_weighted_subtitles(paragraphs, speech_duration)
-
-sub_clips = []
-for i, (phrase, start_t, dur_t) in enumerate(timed_subs):
-    frame = make_subtitle_frame(phrase, font, highlight=(i % 2 == 0))
-    sc = (
-        ImageClip(frame, ismask=False)
-        .set_start(start_t)
-        .set_duration(dur_t)
-        .set_position(("center", 1220))
-    )
-    sub_clips.append(sc)
-
-bgm = generate_ambient_bgm(total_duration)
-final_audio = CompositeAudioClip([voice_audio, bgm]).set_duration(total_duration)
-
-final_video = CompositeVideoClip([base_video, dark_tint, header_clip] + sub_clips).set_audio(final_audio).set_duration(total_duration)
-final_video.write_videofile("short.mp4", fps=24, codec="libx264", audio_codec="aac", verbose=False, logger=None)
-
-token_info = json.loads(os.environ["TOKEN_JSON"])
-creds = Credentials.from_authorized_user_info(token_info, ["https://www.googleapis.com/auth/youtube.upload"])
-youtube = build("youtube", "v3", credentials=creds)
-
-clean_hook = paragraphs[0][:50].rstrip("।?., ")
-hook_title = f"{clean_hook} #shorts"
-
-description_text = (
-    f"{paragraphs[0]}\n\n"
-    f"{voice_text}\n\n"
-    "हर दिन पैसे, बिज़नेस साइकोलॉजी और अमीर बनने की आदतों से जुड़े सटीक फैक्ट्स जानने के लिए "
-    "Money Mind Hindi को सब्सक्राइब जरूर करें।\n\n"
-    "आप इस बारे में क्या सोचते हैं? नीचे कमेंट में बताएं!\n\n"
-    "Disclaimer: यह वीडियो केवल शैक्षिक और सामान्य जानकारी के उद्देश्य से बनाया गया है।\n\n"
-    "#shorts #moneymindhindi #hindifacts #financehindi #motivation"
-)
-
-body = {
-    "snippet": {
-        "title": hook_title,
-        "description": description_text,
-        "tags": ["shorts", "Money Mind Hindi", "hindi facts", "wealth mindset", "psychology facts", "finance hindi"],
-        "categoryId": "22"
-    },
-    "status": {"privacyStatus": "public"}
-}
-
-res = youtube.videos().insert(
-    part="snippet,status",
-    body=body,
-    media_body=MediaFileUpload("short.mp4", chunksize=-1, resumable=True)
-).execute()
-
-used_topics.append(content["topic"])
-save_history(used_topics)
-
-print("Uploaded! Topic:", content["topic"], "| Link: https://youtu.be/" + res["id"])
+    y1 = max(20, 170
