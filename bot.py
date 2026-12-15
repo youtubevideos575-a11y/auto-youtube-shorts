@@ -1,23 +1,28 @@
+
 import os, json, random, asyncio, requests, edge_tts
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
-from moviepy.editor import ImageClip, AudioFileClip, concatenate_videoclips
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+from moviepy.editor import (
+    VideoFileClip, ImageClip, AudioFileClip,
+    CompositeVideoClip, CompositeAudioClip, concatenate_videoclips
+)
+from moviepy.audio.fx.all import audio_loop, volumex
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-# AI Fallback scripts
 backup_scripts = [
     (
-        "क्या आप जानते हैं कि दुनिया के सबसे सफल लोगों में एक बात बिल्कुल समान होती है?\n"
-        "वे कभी भी सुबह उठते ही अपना फोन नहीं छूते, बल्कि अपने दिन की शुरुआत शांत दिमाग से करते हैं।\n"
-        "जब आप सुबह का पहला घंटा खुद को और अपने लक्ष्यों को देते हैं, तो आपका पूरा दिन बदल जाता है।\n"
-        "आज ही से इस आदत को अपनाएं और खुद अपनी जिंदगी में बड़ा बदलाव महसूस करें।"
+        "क्या आप जानते हैं कि दुनिया के सबसे सफल लोगों में एक आदत बिल्कुल समान होती है?\n"
+        "वे कभी भी सुबह उठते ही अपना मोबाइल फोन नहीं छूते, बल्कि अपने दिन के सबसे जरूरी लक्ष्य तय करते हैं।\n"
+        "जब आप सुबह का पहला घंटा बिना किसी भटकाव के खुद को देते हैं, तो आपकी काम करने की ताकत दोगुनी हो जाती है।\n"
+        "आज से ही इस छोटे से नियम को अपनाएं और खुद अपनी जिंदगी में बड़ा बदलाव देखें।"
     ),
     (
-        "अमीर और कामयाब बनने का एक ऐसा रहस्य जो निन्यानवे प्रतिशत लोग नहीं जानते।\n"
-        "ज्यादातर लोग पैसा कमाते ही दिखावे की चीजें खरीदने लगते हैं और कर्ज के जाल में फंस जाते हैं।\n"
-        "लेकिन समझदार लोग पहले अपनी कमाई का एक हिस्सा निवेश करते हैं और फिर बचे हुए से खर्च चलाते हैं।\n"
-        "अगर आप भी आज से यह आदत डाल लें, तो आने वाले कुछ ही सालों में आप आर्थिक रूप से आजाद हो जाएंगे।"
+        "अमीर और कामयाब बनने का एक ऐसा नियम जो निन्यानवे प्रतिशत लोग नजरअंदाज कर देते हैं।\n"
+        "ज्यादातर लोग पैसा आते ही सबसे पहले दिखावे की चीजें खरीदते हैं और जो बचता है उसे बचाते हैं।\n"
+        "लेकिन समझदार लोग अपनी कमाई का कम से कम बीस प्रतिशत हिस्सा पहले निवेश करते हैं और फिर खर्च चलाते हैं।\n"
+        "अगर आप भी आज से यह आदत डाल लें, तो आने वाले कुछ ही सालों में आपकी जिंदगी पूरी तरह बदल जाएगी।"
     )
 ]
 
@@ -26,17 +31,17 @@ def get_ai_script():
     if not api_key:
         return random.choice(backup_scripts)
     topics = [
-        "life changing psychology secret to boost confidence and focus",
-        "practical wealth and money rule used by young self-made millionaires",
-        "powerful self discipline habit that changes life in 30 days",
-        "body language secret to look instantly respected and confident",
-        "daily productivity routine of world's most successful leaders"
+        "psychology secret about human confidence and respect",
+        "practical money and wealth habit used by self-made people",
+        "powerful self-discipline rule that changes life in 30 days",
+        "focus and productivity secret of successful leaders",
+        "mindset shift to overcome overthinking and fear"
     ]
     chosen_topic = random.choice(topics)
     prompt = (
-        f"Write an extremely engaging, inspiring Hindi script for a 30 to 40 second YouTube Short on: {chosen_topic}. "
+        f"Write an engaging, hook-driven Hindi script for a 30 to 40 second YouTube Short on: {chosen_topic}. "
         "Start with a strong curiosity hook in the first sentence. "
-        "Write strictly 4 short paragraphs (each 20 to 25 words, total 80 to 95 Hindi words). "
+        "Write strictly 4 short paragraphs (each 18 to 24 words, total 75 to 90 Hindi words). "
         "Separate each paragraph with a single newline character. "
         "Use natural spoken Hindi (Devanagari script only). "
         "Return ONLY the 4 Hindi paragraphs, no English, no emojis, no headings or quotes."
@@ -54,85 +59,150 @@ def get_ai_script():
         print("AI fallback used:", e)
     return random.choice(backup_scripts)
 
-def wrap_hindi_text(text, font, draw, max_width):
-    words = text.split(" ")
-    lines = []
-    current = ""
-    for word in words:
-        test = (current + " " + word).strip()
-        bbox = draw.textbbox((0, 0), test, font=font)
-        if (bbox[2] - bbox[0]) <= max_width:
-            current = test
-        else:
-            if current:
-                lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    return "\n".join(lines)
+def download_pixabay_clips(api_key, count=4):
+    queries = ["success motivation", "city night lights", "nature mountains sunrise", "person working laptop", "running fitness", "luxury lifestyle"]
+    random.shuffle(queries)
+    downloaded = []
+    if not api_key:
+        return downloaded
+    for q in queries:
+        if len(downloaded) >= count:
+            break
+        try:
+            url = f"https://pixabay.com/api/videos/?key={api_key}&q={requests.utils.quote(q)}&per_page=10&safesearch=true"
+            res = requests.get(url, timeout=20).json()
+            hits = res.get("hits", [])
+            random.shuffle(hits)
+            for hit in hits:
+                videos = hit.get("videos", {})
+                vid_info = videos.get("medium") or videos.get("small")
+                if vid_info and vid_info.get("url"):
+                    fname = f"clip_{len(downloaded)}.mp4"
+                    with open(fname, "wb") as f:
+                        f.write(requests.get(vid_info["url"], timeout=30).content)
+                    downloaded.append(fname)
+                    break
+        except Exception as e:
+            print("Pixabay video error:", e)
+    return downloaded
+
+def format_vertical_clip(clip_path, target_duration):
+    vc = VideoFileClip(clip_path).without_audio()
+    if vc.duration < target_duration:
+        loops = int(target_duration // vc.duration) + 1
+        vc = concatenate_videoclips([vc] * loops)
+    vc = vc.subclip(0, target_duration)
+    w, h = vc.size
+    target_ratio = 1080 / 1920
+    current_ratio = w / h
+    if current_ratio > target_ratio:
+        new_w = int(h * target_ratio)
+        vc = vc.crop(x_center=w / 2, width=new_w, y_center=h / 2, height=h)
+    else:
+        new_h = int(w / target_ratio)
+        vc = vc.crop(x_center=w / 2, width=w, y_center=h / 2, height=new_h)
+    return vc.resize((1080, 1920))
+
+def make_subtitle_frame(phrase, font, highlight=True):
+    img = Image.new("RGBA", (1080, 320), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    bbox = draw.textbbox((0, 0), phrase, font=font)
+    tw = bbox[2] - bbox[0]
+    th = bbox[3] - bbox[1]
+    pad_x, pad_y = 44, 26
+    x1 = max(40, 540 - tw // 2 - pad_x)
+    x2 = min(1040, 540 + tw // 2 + pad_x)
+    y1 = max(20, 160 - th // 2 - pad_y)
+    y2 = min(300, 160 + th // 2 + pad_y)
+    draw.rounded_rectangle([x1, y1, x2, y2], radius=24, fill=(10, 10, 16, 210))
+    text_color = "#FFD700" if highlight else "#FFFFFF"
+    draw.text((540, 160), phrase, fill=text_color, font=font, anchor="mm")
+    return np.array(img)
+
+def get_bg_music():
+    music_urls = [
+        "https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3",
+        "https://cdn.pixabay.com/download/audio/2022/03/15/audio_8cb749d484.mp3",
+        "https://cdn.pixabay.com/download/audio/2021/11/25/audio_91b32e02f9.mp3"
+    ]
+    random.shuffle(music_urls)
+    for m_url in music_urls:
+        try:
+            r = requests.get(m_url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
+            if r.status_code == 200 and len(r.content) > 50000:
+                open("bg_music.mp3", "wb").write(r.content)
+                return "bg_music.mp3"
+        except Exception as e:
+            print("Music fetch retry:", e)
+    return None
 
 full_script = get_ai_script()
 paragraphs = [p.strip() for p in full_script.split("\n") if p.strip()]
 voice_text = " ".join(paragraphs)
 
 async def make_voice():
-    await edge_tts.Communicate(voice_text, "hi-IN-MadhurNeural").save("voice.mp3")
+    await edge_tts.Communicate(voice_text, "hi-IN-MadhurNeural", rate="+4%").save("voice.mp3")
 
 asyncio.run(make_voice())
 
-audio = AudioFileClip("voice.mp3")
-total_duration = audio.duration + 0.5
+voice_audio = AudioFileClip("voice.mp3")
+total_duration = voice_audio.duration + 0.5
 part_duration = total_duration / len(paragraphs)
 
-font = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", 48)
-clips = []
+pixabay_key = os.environ.get("PIXABAY_API_KEY", "").strip()
+raw_clips = download_pixabay_clips(pixabay_key, count=len(paragraphs))
 
-# 3D Motivational Character image queries for Unsplash/Picsum styled visuals
-# Using diverse 3D animated character queries
-character_themes = [
-    "3d animated motivational character speaking",
-    "3d style animated young indian man thinking",
-    "3d stylized character wisdom mentor",
-    "3d animated character confident pose cinematic"
-]
-
-for idx, para in enumerate(paragraphs):
-    bg_file = f"bg_{idx}.jpg"
-    final_file = f"final_{idx}.jpg"
-    
-    # Downloading high quality 3D stylized concept visuals
-    seed = random.randint(1, 9999)
-    url = f"https://picsum.photos/1080/1920?random={seed}"
+bg_clips = []
+for idx in range(len(paragraphs)):
+    if idx < len(raw_clips):
+        try:
+            bg_clips.append(format_vertical_clip(raw_clips[idx], part_duration))
+            continue
+        except Exception as e:
+            print("Clip format fallback:", e)
+    bg_file = f"fallback_{idx}.jpg"
     try:
-        open(bg_file, "wb").write(requests.get(url, timeout=15).content)
+        open(bg_file, "wb").write(requests.get(f"https://picsum.photos/1080/1920?random={random.randint(1,9999)}", timeout=15).content)
         img = Image.open(bg_file).convert("RGBA")
-    except:
+    except Exception:
         img = Image.new("RGBA", (1080, 1920), (15, 22, 38, 255))
-
-    # Dark cinematic vignette & lighting overlay
-    overlay = Image.new("RGBA", img.size, (0, 0, 0, 150))
+    overlay = Image.new("RGBA", img.size, (0, 0, 0, 140))
     img = Image.alpha_composite(img, overlay).convert("RGB")
-    draw = ImageDraw.Draw(img)
+    img.save(bg_file)
+    bg_clips.append(ImageClip(bg_file).set_duration(part_duration))
 
-    # Subtitle background box for high readability
-    wrapped = wrap_hindi_text(para, font, draw, 920)
-    lines_count = len(wrapped.split("\n"))
-    box_h = lines_count * 65 + 40
-    
-    # Subtitle background ribbon at bottom-mid (y ~ 1450)
-    box_y = 1450
-    box_draw = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    b_draw = ImageDraw.Draw(box_draw)
-    b_draw.rectangle([60, box_y - box_h//2, 1020, box_y + box_h//2], fill=(12, 12, 18, 200))
-    img = Image.alpha_composite(img.convert("RGBA"), box_draw).convert("RGB")
-    
-    draw = ImageDraw.Draw(img)
-    draw.multiline_text((540, box_y), wrapped, fill="#FFD700", font=font, anchor="mm", align="center", spacing=18)
-    img.save(final_file)
-    clips.append(ImageClip(final_file).set_duration(part_duration))
+base_video = concatenate_videoclips(bg_clips, method="compose")
 
-video = concatenate_videoclips(clips, method="compose").set_audio(audio)
-video.write_videofile("short.mp4", fps=24, codec="libx264", audio_codec="aac", verbose=False, logger=None)
+# Word-by-word (3-word chunk) dynamic subtitles
+words = voice_text.split()
+chunks = [" ".join(words[i:i+3]) for i in range(0, len(words), 3)]
+chunk_dur = total_duration / max(1, len(chunks))
+font = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", 58)
+
+sub_clips = []
+for i, chunk in enumerate(chunks):
+    frame = make_subtitle_frame(chunk, font, highlight=(i % 2 == 0))
+    sc = (
+        ImageClip(frame, ismask=False)
+        .set_start(i * chunk_dur)
+        .set_duration(chunk_dur)
+        .set_position(("center", 1280))
+    )
+    sub_clips.append(sc)
+
+# Mix voice + soft background music
+final_audio = voice_audio
+music_path = get_bg_music()
+if music_path:
+    try:
+        bgm = AudioFileClip(music_path)
+        bgm = audio_loop(bgm, duration=total_duration).fx(volumex, 0.12)
+        final_audio = CompositeAudioClip([voice_audio, bgm])
+    except Exception as e:
+        print("Music mix skipped:", e)
+
+final_video = CompositeVideoClip([base_video] + sub_clips).set_audio(final_audio)
+final_video.write_videofile("short.mp4", fps=24, codec="libx264", audio_codec="aac", verbose=False, logger=None)
 
 token_info = json.loads(os.environ["TOKEN_JSON"])
 creds = Credentials.from_authorized_user_info(token_info, ["https://www.googleapis.com/auth/youtube.upload"])
@@ -143,7 +213,7 @@ hook_title = paragraphs[0][:75].rstrip("।?., ") + " #shorts #hindi"
 body = {
     "snippet": {
         "title": hook_title,
-        "description": voice_text + "\n\n#shorts #3dshorts #motivation #hindishorts #success #factsinhindi",
+        "description": voice_text + "\n\n#shorts #hindishorts #motivation #psychologyfacts #success #hindifacts",
         "categoryId": "22"
     },
     "status": {"privacyStatus": "public"}
