@@ -29,6 +29,7 @@ backup_scripts = [
 def get_ai_script():
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
+        print("GEMINI_API_KEY missing in environment")
         return random.choice(backup_scripts)
     topics = [
         "psychology secret about human confidence and respect",
@@ -43,13 +44,16 @@ def get_ai_script():
         "Start with a strong curiosity hook in the first sentence. "
         "Write strictly 4 short paragraphs (each 18 to 24 words, total 75 to 90 Hindi words). "
         "Separate each paragraph with a single newline character. "
-        "Use natural spoken Hindi (Devanagari script only). "
+        "Use natural conversational Hindi (Devanagari script only) with proper commas and full stops for natural voice pauses. "
         "Return ONLY the 4 Hindi paragraphs, no English, no emojis, no headings or quotes."
     )
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
     try:
         r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=25)
         data = r.json()
+        if "candidates" not in data:
+            print("Gemini API response issue:", data)
+            return random.choice(backup_scripts)
         script = data["candidates"][0]["content"]["parts"][0]["text"].strip()
         script = script.replace('"', '').replace("'", "").replace("*", "").strip()
         lines = [line.strip() for line in script.split("\n") if line.strip()]
@@ -104,19 +108,19 @@ def format_vertical_clip(clip_path, target_duration):
     return vc.resize((1080, 1920))
 
 def make_subtitle_frame(phrase, font, highlight=True):
-    img = Image.new("RGBA", (1080, 320), (0, 0, 0, 0))
+    img = Image.new("RGBA", (1080, 340), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     bbox = draw.textbbox((0, 0), phrase, font=font)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
-    pad_x, pad_y = 44, 26
-    x1 = max(40, 540 - tw // 2 - pad_x)
-    x2 = min(1040, 540 + tw // 2 + pad_x)
-    y1 = max(20, 160 - th // 2 - pad_y)
-    y2 = min(300, 160 + th // 2 + pad_y)
-    draw.rounded_rectangle([x1, y1, x2, y2], radius=24, fill=(10, 10, 16, 210))
+    pad_x, pad_y = 48, 30
+    x1 = max(30, 540 - tw // 2 - pad_x)
+    x2 = min(1050, 540 + tw // 2 + pad_x)
+    y1 = max(20, 170 - th // 2 - pad_y)
+    y2 = min(320, 170 + th // 2 + pad_y)
+    draw.rounded_rectangle([x1, y1, x2, y2], radius=26, fill=(10, 10, 16, 220))
     text_color = "#FFD700" if highlight else "#FFFFFF"
-    draw.text((540, 160), phrase, fill=text_color, font=font, anchor="mm")
+    draw.text((540, 170), phrase, fill=text_color, font=font, anchor="mm")
     return np.array(img)
 
 def get_bg_music():
@@ -140,13 +144,21 @@ full_script = get_ai_script()
 paragraphs = [p.strip() for p in full_script.split("\n") if p.strip()]
 voice_text = " ".join(paragraphs)
 
+# Natural pauses and deeper pitch so voice does not sound robotic
+spoken_text = " ... ".join(paragraphs)
+
 async def make_voice():
-    await edge_tts.Communicate(voice_text, "hi-IN-MadhurNeural", rate="+4%").save("voice.mp3")
+    await edge_tts.Communicate(
+        spoken_text,
+        "hi-IN-MadhurNeural",
+        rate="+0%",
+        pitch="-3Hz"
+    ).save("voice.mp3")
 
 asyncio.run(make_voice())
 
 voice_audio = AudioFileClip("voice.mp3")
-total_duration = voice_audio.duration + 0.5
+total_duration = voice_audio.duration + 0.4
 part_duration = total_duration / len(paragraphs)
 
 pixabay_key = os.environ.get("PIXABAY_API_KEY", "").strip()
@@ -173,11 +185,11 @@ for idx in range(len(paragraphs)):
 
 base_video = concatenate_videoclips(bg_clips, method="compose")
 
-# Word-by-word (3-word chunk) dynamic subtitles
+# Larger, clearer 3-word dynamic subtitles
 words = voice_text.split()
 chunks = [" ".join(words[i:i+3]) for i in range(0, len(words), 3)]
 chunk_dur = total_duration / max(1, len(chunks))
-font = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", 58)
+font = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", 70)
 
 sub_clips = []
 for i, chunk in enumerate(chunks):
@@ -186,7 +198,7 @@ for i, chunk in enumerate(chunks):
         ImageClip(frame, ismask=False)
         .set_start(i * chunk_dur)
         .set_duration(chunk_dur)
-        .set_position(("center", 1280))
+        .set_position(("center", 1220))
     )
     sub_clips.append(sc)
 
@@ -196,7 +208,7 @@ music_path = get_bg_music()
 if music_path:
     try:
         bgm = AudioFileClip(music_path)
-        bgm = audio_loop(bgm, duration=total_duration).fx(volumex, 0.12)
+        bgm = audio_loop(bgm, duration=total_duration).fx(volumex, 0.14)
         final_audio = CompositeAudioClip([voice_audio, bgm])
     except Exception as e:
         print("Music mix skipped:", e)
