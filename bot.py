@@ -24,10 +24,16 @@ from moviepy.editor import (
 )
 from moviepy.audio.AudioClip import AudioArrayClip
 from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
 HISTORY_FILE = "used_topics.json"
+
+VOICES = [
+    "hi-IN-SwaraNeural",
+    "hi-IN-MadhurNeural",
+]
 
 
 def load_history():
@@ -46,7 +52,7 @@ def save_history(history_list):
     try:
         with open(HISTORY_FILE, "w", encoding="utf-8") as f:
             json.dump(
-                history_list[-200:],
+                history_list[-300:],
                 f,
                 ensure_ascii=False,
                 indent=2,
@@ -154,68 +160,88 @@ def extract_json_object(text):
 def get_ai_content(used_topics):
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
+        print("GEMINI_API_KEY missing, using backup.")
         avail = [b for b in backup_data if b["topic"] not in used_topics]
         return random.choice(avail or backup_data)
 
-    avoid_text = ", ".join(used_topics[-40:]) if used_topics else "none"
+    avoid_text = ", ".join(used_topics[-60:]) if used_topics else "none"
+    seed_angle = random.choice([
+        "middle class money traps",
+        "hidden banking and credit card tricks",
+        "business owner mindset vs employee mindset",
+        "body language and respect in society",
+        "how wealthy people negotiate and invest",
+        "daily discipline and time management secrets",
+        "subconscious mind and financial freedom",
+        "avoiding lifestyle inflation",
+    ])
+
     prompt = (
         "You are a viral Hindi YouTube Shorts scriptwriter for "
-        "'Money Mind Hindi'. Generate a fresh, high-retention "
-        "topic on personal finance, money psychology, wealth "
-        "habits, or business. "
-        f"Do NOT repeat these topics: [{avoid_text}]. "
+        "'Money Mind Hindi'. Generate a completely unique, high-retention "
+        f"topic focused on: {seed_angle}. "
+        f"Strictly DO NOT repeat or resemble any of these past topics: [{avoid_text}]. "
         "Return ONLY valid JSON with 3 keys: "
-        '"topic" (4-6 English words), '
+        '"topic" (5-7 unique English words), '
         '"search" (2-3 English stock video keywords), '
         '"script" (4 short Hindi paragraphs separated by \\n, '
         "70 to 82 Hindi words in Devanagari only, 28-36s). "
-        "Paragraph 1 MUST be a curiosity hook question. "
+        "Paragraph 1 MUST be a strong curiosity hook question. "
         "Paragraph 4 MUST loop back to Paragraph 1. "
         "Use natural commas (,) where a human pauses. "
-        "No emojis, no English words inside script."
+        "No emojis, no < or > symbols, no English words inside script."
     )
 
-    models = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    models = ["gemini-2.5-flash", "gemini-2.0-flash"]
     base = "https://generativelanguage.googleapis.com/v1beta/models"
     for model in models:
         url = f"{base}/{model}:generateContent?key={api_key}"
-        payload = {"contents": [{"parts": [{"text": prompt}]}]}
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.95},
+        }
         try:
-            r = requests.post(url, json=payload, timeout=25)
+            r = requests.post(url, json=payload, timeout=30)
             res_json = r.json()
             if "candidates" not in res_json:
+                print(f"Gemini {model} error:", res_json)
                 continue
             raw_text = res_json["candidates"][0]["content"]["parts"][0]["text"].strip()
             parsed = extract_json_object(raw_text)
-            script = parsed.get("script", "").replace("*", "").strip()
+            script = parsed.get("script", "").replace("*", "").replace("<", "").replace(">", "").strip()
+            topic_name = parsed.get("topic", "Wealth mindset secret").strip()
             lines = [l.strip() for l in script.split("\n") if l.strip()]
-            if len(lines) >= 3 and len(script.split()) >= 45:
+            if len(lines) >= 3 and len(script.split()) >= 45 and topic_name not in used_topics:
+                print(f"AI Topic Generated ({model}): {topic_name}")
                 return {
-                    "topic": parsed.get("topic", "Wealth mindset secret"),
+                    "topic": topic_name,
                     "search": parsed.get("search", "money business success"),
                     "script": "\n".join(lines[:4]),
                 }
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"Gemini {model} parse error:", e)
 
     avail = [b for b in backup_data if b["topic"] not in used_topics]
     return random.choice(avail or backup_data)
 
 
 async def generate_expressive_voice(paragraphs):
+    # Har video mein do aawazein (Swara + Madhur) mix hokar chalengi
+    start_idx = random.randint(0, 1)
     styles = [
-        {"rate": "+5%", "pitch": "+3Hz"},
+        {"rate": "+5%", "pitch": "+2Hz"},
         {"rate": "+1%", "pitch": "+0Hz"},
         {"rate": "+2%", "pitch": "+1Hz"},
-        {"rate": "-2%", "pitch": "-2Hz"},
+        {"rate": "-2%", "pitch": "-1Hz"},
     ]
     part_files = []
     for idx, text in enumerate(paragraphs):
+        voice_name = VOICES[(start_idx + idx) % len(VOICES)]
         st = styles[min(idx, len(styles) - 1)]
         fname = f"voice_part_{idx}.mp3"
         comm = edge_tts.Communicate(
             text,
-            "hi-IN-SwaraNeural",
+            voice_name,
             rate=st["rate"],
             pitch=st["pitch"],
         )
@@ -233,7 +259,12 @@ def make_silence_clip(duration=0.28, fps=44100):
 def generate_ambient_bgm(duration, fps=44100):
     total_samples = int(fps * duration)
     t = np.linspace(0, duration, total_samples, endpoint=False)
-    freqs = [110.0, 130.81, 164.81, 220.0, 261.63]
+    chord_sets = [
+        [110.0, 130.81, 164.81, 220.0, 261.63],
+        [98.0, 123.47, 146.83, 196.0, 246.94],
+        [130.81, 164.81, 196.0, 261.63, 329.63],
+    ]
+    freqs = random.choice(chord_sets)
     wave = np.zeros_like(t)
     for f in freqs:
         wave += np.sin(2 * np.pi * f * t)
@@ -248,14 +279,18 @@ def generate_ambient_bgm(duration, fps=44100):
 
 
 def download_pixabay_clips(api_key, primary_query, count=8):
-    queries = [
-        primary_query,
+    extra_pool = [
         "money finance business",
         "city night lights",
         "businessman working office",
         "luxury lifestyle success",
         "gold coins wealth",
+        "stock market trading",
+        "chess strategy thinking",
+        "modern skyscraper skyline",
     ]
+    random.shuffle(extra_pool)
+    queries = [primary_query] + extra_pool
     downloaded = []
     used_ids = set()
     if not api_key:
@@ -264,7 +299,7 @@ def download_pixabay_clips(api_key, primary_query, count=8):
         if len(downloaded) >= count:
             break
         try:
-            page = random.randint(1, 2)
+            page = random.randint(1, 4)
             eq = requests.utils.quote(q)
             url = (
                 f"https://pixabay.com/api/videos/?key={api_key}"
@@ -395,11 +430,17 @@ def upload_to_channel(token_env_name, video_path, title, description, tags):
         return
     token_info = json.loads(token_str)
     creds = Credentials.from_authorized_user_info(token_info)
+    if creds.expired and creds.refresh_token:
+        creds.refresh(Request())
     youtube = build("youtube", "v3", credentials=creds)
+
+    safe_title = title.replace("<", "").replace(">", "").strip()[:95]
+    safe_desc = description.replace("<", "").replace(">", "").strip()[:4800]
+
     body = {
         "snippet": {
-            "title": title[:95],
-            "description": description,
+            "title": safe_title,
+            "description": safe_desc,
             "tags": tags,
             "categoryId": "22",
         },
