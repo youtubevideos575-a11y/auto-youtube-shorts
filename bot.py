@@ -2,6 +2,7 @@
 import os
 import re
 import json
+import time
 import random
 import asyncio
 import requests
@@ -174,6 +175,8 @@ def get_ai_content(used_topics):
         "daily discipline and time management secrets",
         "subconscious mind and financial freedom",
         "avoiding lifestyle inflation",
+        "psychology of saving and investing in India",
+        "small habits that silently drain your wallet",
     ])
 
     prompt = (
@@ -192,7 +195,7 @@ def get_ai_content(used_topics):
         "No emojis, no < or > symbols, no English words inside script."
     )
 
-    models = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    models = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
     base = "https://generativelanguage.googleapis.com/v1beta/models"
     for model in models:
         url = f"{base}/{model}:generateContent?key={api_key}"
@@ -200,33 +203,45 @@ def get_ai_content(used_topics):
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.95},
         }
-        try:
-            r = requests.post(url, json=payload, timeout=30)
-            res_json = r.json()
-            if "candidates" not in res_json:
-                print(f"Gemini {model} error:", res_json)
-                continue
-            raw_text = res_json["candidates"][0]["content"]["parts"][0]["text"].strip()
-            parsed = extract_json_object(raw_text)
-            script = parsed.get("script", "").replace("*", "").replace("<", "").replace(">", "").strip()
-            topic_name = parsed.get("topic", "Wealth mindset secret").strip()
-            lines = [l.strip() for l in script.split("\n") if l.strip()]
-            if len(lines) >= 3 and len(script.split()) >= 45 and topic_name not in used_topics:
-                print(f"AI Topic Generated ({model}): {topic_name}")
-                return {
-                    "topic": topic_name,
-                    "search": parsed.get("search", "money business success"),
-                    "script": "\n".join(lines[:4]),
-                }
-        except Exception as e:
-            print(f"Gemini {model} parse error:", e)
+        for attempt in range(3):
+            try:
+                r = requests.post(url, json=payload, timeout=30)
+                if r.status_code == 503:
+                    print(f"Gemini {model} busy (503). Waiting 15s (retry {attempt + 1}/3)...")
+                    time.sleep(15)
+                    continue
+                res_json = r.json()
+                if "candidates" not in res_json:
+                    print(f"Gemini {model} error:", res_json)
+                    break
+                raw_text = res_json["candidates"][0]["content"]["parts"][0]["text"].strip()
+                parsed = extract_json_object(raw_text)
+                script = parsed.get("script", "").replace("*", "").replace("<", "").replace(">", "").strip()
+                topic_name = parsed.get("topic", "").strip()
+                lines = [l.strip() for l in script.split("\n") if l.strip()]
+                if (
+                    topic_name
+                    and len(lines) >= 3
+                    and len(script.split()) >= 45
+                    and topic_name not in used_topics
+                ):
+                    print(f"AI Topic Generated ({model}): {topic_name}")
+                    return {
+                        "topic": topic_name,
+                        "search": parsed.get("search", "money business success"),
+                        "script": "\n".join(lines[:4]),
+                    }
+            except Exception as e:
+                print(f"Gemini {model} parse error:", e)
+                if attempt < 2:
+                    time.sleep(10)
 
+    print("Falling back to backup_data.")
     avail = [b for b in backup_data if b["topic"] not in used_topics]
     return random.choice(avail or backup_data)
 
 
 async def generate_expressive_voice(paragraphs):
-    # Har video mein do aawazein (Swara + Madhur) mix hokar chalengi
     start_idx = random.randint(0, 1)
     styles = [
         {"rate": "+5%", "pitch": "+2Hz"},
@@ -449,7 +464,7 @@ def upload_to_channel(token_env_name, video_path, title, description, tags):
             "selfDeclaredMadeForKids": False,
         },
     }
-    media = MediaFileUpload(video_path, chunksize=-1, resumable=True)
+    media = MediaFileUpload(video_path, chunksize=5 * 1024 * 1024, resumable=True)
     request = youtube.videos().insert(
         part="snippet,status",
         body=body,
@@ -457,7 +472,13 @@ def upload_to_channel(token_env_name, video_path, title, description, tags):
     )
     response = None
     while response is None:
-        _, response = request.next_chunk()
+        try:
+            status, response = request.next_chunk()
+            if status:
+                print(f"Uploading... {int(status.progress() * 100)}%")
+        except Exception as e:
+            print(f"Upload hiccup ({e}), retrying in 10s...")
+            time.sleep(10)
     print("Uploaded Video ID:", response.get("id"))
 
 
@@ -564,8 +585,9 @@ def main():
 
     upload_to_channel("TOKEN_JSON", output_file, yt_title, yt_desc, yt_tags)
 
-    used_topics.append(topic)
-    save_history(used_topics)
+    if topic and topic not in used_topics:
+        used_topics.append(topic)
+        save_history(used_topics)
 
 
 if __name__ == "__main__":
