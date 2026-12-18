@@ -1,4 +1,3 @@
-
 import os
 import re
 import json
@@ -31,10 +30,11 @@ from googleapiclient.http import MediaFileUpload
 
 HISTORY_FILE = "used_topics.json"
 
-VOICES = [
-    "hi-IN-SwaraNeural",
-    "hi-IN-MadhurNeural",
-]
+# Ek hi consistent aur confident awaaz pure video mein (behtar trust aur retention ke liye)
+DEFAULT_VOICE = "hi-IN-MadhurNeural"
+
+# "private" rakhein test ke liye, ya live upload ke liye "public" kar dein
+UPLOAD_PRIVACY = "public"
 
 
 def load_history():
@@ -64,87 +64,43 @@ def save_history(history_list):
 
 backup_data = [
     {
-        "topic": "20 percent savings rule before spending",
-        "search": "money finance business",
+        "topic": "Daily 50 rupee SIP compounding rule India",
+        "search": "money saving coins calculator",
         "script": (
-            "निन्यानवे प्रतिशत लोग, पैसा कमाने के बाद भी, "
-            "जीवन भर गरीब क्यों रह जाते हैं?\n"
-            "क्योंकि वे पहले अपने शौक और दिखावे पर खर्च करते हैं, "
-            "और जो बचता है, उसे बचाने की सोचते हैं।\n"
-            "लेकिन अमीर लोग, कमाई आते ही सबसे पहले बीस प्रतिशत हिस्सा "
-            "निवेश करते हैं, और बाकी में खर्च चलाते हैं।\n"
-            "यही वजह है कि समय के साथ अमीर और अमीर होता जाता है, "
-            "जबकि बाकी लोग वही गलती दोहराते रहते हैं।"
+            "रोज़ सिर्फ़ पचास रुपये की बचत आपकी पूरी ज़िंदगी कैसे बदल सकती है?\n"
+            "अगर आप चाय-नाश्ते से रोज़ पचास रुपये बचाते हैं, तो महीने के पंद्रह सौ रुपये होते हैं।\n"
+            "बैंक में रखने पर महंगाई इसकी कीमत घटाती है, लेकिन अगर यही पैसा पंद्रह साल के लिए एसआईपी में लगे, तो आपका जमा पैसा करीब ढाई गुना से ज़्यादा बढ़ सकता है।\n"
+            "तो अगली बार पचास रुपये फिजूल खर्च करने से पहले खुद से पूछें, क्या आपको आज का शौक चाहिए या कल की आज़ादी?"
         ),
     },
     {
-        "topic": "Silent confidence and respect psychology",
-        "search": "businessman suit office",
+        "topic": "50 30 20 salary budgeting rule India",
+        "search": "wallet budget office finance",
         "script": (
-            "कम बोलने वाले लोग, समाज में सबसे ज्यादा ताकतवर "
-            "और समझदार क्यों माने जाते हैं?\n"
-            "जब आप हर बात पर तुरंत प्रतिक्रिया नहीं देते, "
-            "तो सामने वाला आपकी हर बात को गंभीरता से लेता है।\n"
-            "ज्यादा बोलने से, अक्सर आपकी योजनाएं "
-            "और कमजोरियां दूसरों के सामने खुल जाती हैं।\n"
-            "इसलिए अगली बार बोलने से पहले दो सेकंड रुकें, "
-            "क्योंकि आपकी चुप्पी ही आपकी सबसे बड़ी ताकत बनेगी।"
+            "सैलरी आते ही दस तारीख़ तक पूरा पैसा ख़त्म क्यों हो जाता है?\n"
+            "क्योंकि नब्बे प्रतिशत लोग बिना किसी हिसाब के पहले शौक पर खर्च करते हैं।\n"
+            "अमीर बनने का सबसे आसान नियम है पचास-तीस-बीस फॉर्मूला, यानी पचास प्रतिशत ज़रूरत, तीस प्रतिशत इच्छा, और कम से कम बीस प्रतिशत सीधे बचत व निवेश में डालें।\n"
+            "यह एक छोटा सा नियम अपनाकर देखिए, अगले महीने से ही आपका बैंक बैलेंस खाली नहीं रहेगा।"
         ),
     },
     {
-        "topic": "Why rich people buy assets not liabilities",
-        "search": "luxury city investment",
+        "topic": "No cost EMI hidden truth shopping trap",
+        "search": "credit card online shopping",
         "script": (
-            "अमीर और गरीब की सोच में, वह कौन सा एक अंतर है "
-            "जो उनकी पूरी जिंदगी बदल देता है?\n"
-            "गरीब व्यक्ति कमाते ही महंगे फोन और दिखावे की चीजें "
-            "खरीदता है, जो उसकी जेब से पैसा निकालती हैं।\n"
-            "वहीं अमीर व्यक्ति पहले ऐसी संपत्ति बनाता है, "
-            "जो सोते समय भी उसकी जेब में पैसा डालती रहे।\n"
-            "अब अगली बार कुछ भी खरीदने से पहले खुद से पूछें, "
-            "कि यह आपकी कमाई बढ़ाएगा या फिर जेब खाली करेगा।"
-        ),
-    },
-    {
-        "topic": "Power of compounding small daily habits",
-        "search": "clock time success",
-        "script": (
-            "हर दिन सिर्फ एक प्रतिशत सुधार करने से, "
-            "एक साल में आपकी जिंदगी कितनी बदल सकती है?\n"
-            "ज्यादातर लोग एक ही दिन में बड़ा बदलाव चाहते हैं, "
-            "और दो दिन बाद हार मान लेते हैं।\n"
-            "लेकिन जब आप रोज थोड़ा सीखते और बचत करते हैं, "
-            "तो चक्रवृद्धि का नियम आपको सबसे आगे ले जाता है।\n"
-            "छोटे कदमों को कभी कम मत आंकिए, "
-            "क्योंकि यही रोज के छोटे कदम एक दिन बड़ी कामयाबी बनते हैं।"
+            "क्या नो-कॉस्ट ईएमआई वाकई बिल्कुल मुफ्त होती है?\n"
+            "जब आप बिना ब्याज के फोन या टीवी लेते हैं, तो बैंक प्रोसेसिंग फीस और जीएसटी के नाम पर धीरे से पैसा काटता है।\n"
+            "ऊपर से आसान किश्तों के चक्कर में लोग अपनी औकात से ज़्यादा महंगी चीज़ें खरीदकर कर्ज में फंस जाते हैं।\n"
+            "इसलिए अगली बार नो-कॉस्ट ईएमआई पर क्लिक करने से पहले उसकी असली कीमत जरूर जोड़ लेना।"
         ),
     },
     {
         "topic": "24 hour rule before impulsive buying",
         "search": "shopping wallet money",
         "script": (
-            "फिजूलखर्ची रोकने का एक ऐसा मनोवैज्ञानिक नियम, "
-            "जो आपका हजारों रुपया बचा सकता है।\n"
-            "जब भी ऑनलाइन या बाजार में कोई महंगी चीज खरीदने "
-            "का मन करे, तो उसे तुरंत मत खरीदिए।\n"
-            "पूरे चौबीस घंटे रुकिए और सोचिए, "
-            "कि क्या आपको सच में इसकी जरूरत है या यह सिर्फ दिखावा है।\n"
-            "अस्सी प्रतिशत मामलों में अगले दिन आपकी इच्छा "
-            "खुद खत्म हो जाएगी, और आपका कीमती पैसा बच जाएगा।"
-        ),
-    },
-    {
-        "topic": "Never depend on a single income source",
-        "search": "laptop work finance",
-        "script": (
-            "सिर्फ एक नौकरी या एक कमाई के भरोसे रहना, "
-            "आज के समय में सबसे बड़ा खतरा क्यों है?\n"
-            "अगर किसी वजह से वह एक रास्ता बंद हो जाए, "
-            "तो पूरा परिवार आर्थिक संकट में आ जाता है।\n"
-            "समझदार लोग अपनी मुख्य कमाई के साथ-साथ, "
-            "एक स्किल या निवेश से दूसरी आय तैयार करते हैं।\n"
-            "अगर आप भी आर्थिक आजादी चाहते हैं, "
-            "तो आज ही अपनी कमाई का दूसरा रास्ता बनाना शुरू करें।"
+            "फिजूलखर्ची रोकने का यह एक नियम आपका हर साल हजारों रुपया बचा सकता है।\n"
+            "जब भी ऑनलाइन या बाज़ार में कोई महंगी चीज़ खरीदने का मन करे, तो उसे तुरंत मत खरीदिए।\n"
+            "पूरे चौबीस घंटे रुकिए और सोचिए, कि क्या आपको सच में इसकी ज़रूरत है या यह सिर्फ़ दिखावा है।\n"
+            "अस्सी प्रतिशत मामलों में अगले दिन आपकी इच्छा खुद खत्म हो जाएगी, और आपका कीमती पैसा बच जाएगा।"
         ),
     },
 ]
@@ -167,48 +123,47 @@ def get_ai_content(used_topics):
 
     avoid_text = ", ".join(used_topics[-60:]) if used_topics else "none"
     seed_angle = random.choice([
-        "middle class money traps",
-        "hidden banking and credit card tricks",
-        "business owner mindset vs employee mindset",
-        "body language and respect in society",
-        "how wealthy people negotiate and invest",
-        "daily discipline and time management secrets",
-        "subconscious mind and financial freedom",
-        "avoiding lifestyle inflation",
-        "psychology of saving and investing in India",
-        "small habits that silently drain your wallet",
+        "practical SIP and compounding calculation with Indian rupees",
+        "salary management and 50-30-20 budgeting rule",
+        "hidden credit card minimum due and no-cost EMI traps",
+        "emergency fund and where to keep savings safely",
+        "middle class money mistakes and lifestyle inflation",
+        "how to build a second income stream from zero",
+        "psychology of smart spending and 24-hour rule",
+        "difference between assets and liabilities with everyday examples",
     ])
 
     prompt = (
-        "You are a viral Hindi YouTube Shorts scriptwriter for "
-        "'Money Mind Hindi'. Generate a completely unique, high-retention "
-        f"topic focused on: {seed_angle}. "
+        "You are a viral Hindi YouTube Shorts scriptwriter for 'Money Mind Hindi'. "
+        f"Generate ONE unique, super-practical personal finance topic focused on: {seed_angle}. "
         f"Strictly DO NOT repeat or resemble any of these past topics: [{avoid_text}]. "
-        "Return ONLY valid JSON with 3 keys: "
-        '"topic" (5-7 unique English words), '
-        '"search" (2-3 English stock video keywords), '
-        '"script" (4 short Hindi paragraphs separated by \\n, '
-        "70 to 82 Hindi words in Devanagari only, 28-36s). "
-        "Paragraph 1 MUST be a strong curiosity hook question. "
-        "Paragraph 4 MUST loop back to Paragraph 1. "
-        "Use natural commas (,) where a human pauses. "
+        "Return ONLY valid JSON with 3 keys:\n"
+        '- "topic" (5-7 unique English words)\n'
+        '- "search" (2-3 English stock video keywords like "money calculator bank")\n'
+        '- "script" (EXACTLY 4 short Hindi paragraphs separated by \\n, 75 to 90 Hindi words in Devanagari only, 30-40 seconds).\n'
+        "Rules for script:\n"
+        "1. Paragraph 1 MUST be a punchy 2-second curiosity hook question with a realistic number or everyday situation.\n"
+        "2. Paragraph 2 explains the common mistake most Indians make.\n"
+        "3. Paragraph 3 gives the simple rule, math, or smart habit.\n"
+        "4. Paragraph 4 gives a crisp takeaway that loops back to Paragraph 1.\n"
+        "Use natural commas (,) for breathing pauses. Write numbers in Hindi words for clean TTS pronunciation. "
         "No emojis, no < or > symbols, no English words inside script."
     )
 
-    models = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
+    models = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
     base = "https://generativelanguage.googleapis.com/v1beta/models"
     for model in models:
         url = f"{base}/{model}:generateContent?key={api_key}"
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.95},
+            "generationConfig": {"temperature": 0.9},
         }
         for attempt in range(3):
             try:
                 r = requests.post(url, json=payload, timeout=30)
                 if r.status_code == 503:
-                    print(f"Gemini {model} busy (503). Waiting 15s (retry {attempt + 1}/3)...")
-                    time.sleep(15)
+                    print(f"Gemini {model} busy (503). Waiting 12s (retry {attempt + 1}/3)...")
+                    time.sleep(12)
                     continue
                 res_json = r.json()
                 if "candidates" not in res_json:
@@ -222,41 +177,40 @@ def get_ai_content(used_topics):
                 if (
                     topic_name
                     and len(lines) >= 3
-                    and len(script.split()) >= 45
+                    and len(script.split()) >= 50
                     and topic_name not in used_topics
                 ):
                     print(f"AI Topic Generated ({model}): {topic_name}")
                     return {
                         "topic": topic_name,
-                        "search": parsed.get("search", "money business success"),
+                        "search": parsed.get("search", "money finance calculator"),
                         "script": "\n".join(lines[:4]),
                     }
             except Exception as e:
                 print(f"Gemini {model} parse error:", e)
                 if attempt < 2:
-                    time.sleep(10)
+                    time.sleep(8)
 
     print("Falling back to backup_data.")
     avail = [b for b in backup_data if b["topic"] not in used_topics]
     return random.choice(avail or backup_data)
 
 
-async def generate_expressive_voice(paragraphs):
-    start_idx = random.randint(0, 1)
+async def generate_consistent_voice(paragraphs):
+    # Har paragraph mein alag pacing aur pitch shift, par awaaz EK hi rahegi
     styles = [
-        {"rate": "+5%", "pitch": "+2Hz"},
-        {"rate": "+1%", "pitch": "+0Hz"},
-        {"rate": "+2%", "pitch": "+1Hz"},
-        {"rate": "-2%", "pitch": "-1Hz"},
+        {"rate": "+8%", "pitch": "+2Hz"},  # Hook tez aur sharp
+        {"rate": "+4%", "pitch": "+0Hz"},  # Problem clear
+        {"rate": "+3%", "pitch": "+1Hz"},  # Solution / Math aaraam se
+        {"rate": "+5%", "pitch": "+0Hz"},  # Takeaway punchy
     ]
     part_files = []
     for idx, text in enumerate(paragraphs):
-        voice_name = VOICES[(start_idx + idx) % len(VOICES)]
         st = styles[min(idx, len(styles) - 1)]
         fname = f"voice_part_{idx}.mp3"
         comm = edge_tts.Communicate(
             text,
-            voice_name,
+            DEFAULT_VOICE,
             rate=st["rate"],
             pitch=st["pitch"],
         )
@@ -265,7 +219,7 @@ async def generate_expressive_voice(paragraphs):
     return part_files
 
 
-def make_silence_clip(duration=0.28, fps=44100):
+def make_silence_clip(duration=0.22, fps=44100):
     samples = int(fps * duration)
     zeros = np.zeros((samples, 2), dtype=np.float32)
     return AudioArrayClip(zeros, fps=fps).set_duration(duration)
@@ -275,17 +229,18 @@ def generate_ambient_bgm(duration, fps=44100):
     total_samples = int(fps * duration)
     t = np.linspace(0, duration, total_samples, endpoint=False)
     chord_sets = [
-        [110.0, 130.81, 164.81, 220.0, 261.63],
-        [98.0, 123.47, 146.83, 196.0, 246.94],
-        [130.81, 164.81, 196.0, 261.63, 329.63],
+        [110.0, 130.81, 164.81, 220.0],
+        [98.0, 123.47, 146.83, 196.0],
+        [130.81, 164.81, 196.0, 261.63],
     ]
     freqs = random.choice(chord_sets)
     wave = np.zeros_like(t)
     for f in freqs:
         wave += np.sin(2 * np.pi * f * t)
-    swell = 0.65 + 0.35 * np.sin(2 * np.pi * 0.15 * t)
-    wave = (wave / len(freqs)) * swell * 0.038
-    fade_len = min(int(fps * 1.5), total_samples // 4)
+    swell = 0.65 + 0.35 * np.sin(2 * np.pi * 0.18 * t)
+    # Dheema aur clean background music taaki voice clear rahe
+    wave = (wave / len(freqs)) * swell * 0.032
+    fade_len = min(int(fps * 1.2), total_samples // 4)
     if fade_len > 0:
         wave[:fade_len] *= np.linspace(0, 1, fade_len)
         wave[-fade_len:] *= np.linspace(1, 0, fade_len)
@@ -293,16 +248,16 @@ def generate_ambient_bgm(duration, fps=44100):
     return AudioArrayClip(stereo, fps=fps).set_duration(duration)
 
 
-def download_pixabay_clips(api_key, primary_query, count=8):
+def download_pixabay_clips(api_key, primary_query, count=12):
     extra_pool = [
         "money finance business",
-        "city night lights",
-        "businessman working office",
-        "luxury lifestyle success",
+        "stock market chart graph",
+        "counting cash money",
+        "businessman laptop office",
+        "calculator budget saving",
+        "credit card banking payment",
+        "modern city skyline timelapse",
         "gold coins wealth",
-        "stock market trading",
-        "chess strategy thinking",
-        "modern skyscraper skyline",
     ]
     random.shuffle(extra_pool)
     queries = [primary_query] + extra_pool
@@ -314,7 +269,7 @@ def download_pixabay_clips(api_key, primary_query, count=8):
         if len(downloaded) >= count:
             break
         try:
-            page = random.randint(1, 4)
+            page = random.randint(1, 3)
             eq = requests.utils.quote(q)
             url = (
                 f"https://pixabay.com/api/videos/?key={api_key}"
@@ -377,11 +332,11 @@ def make_header_badge():
     except Exception:
         badge_font = ImageFont.load_default()
     draw.rounded_rectangle(
-        [320, 30, 760, 96],
+        [300, 30, 780, 96],
         radius=32,
-        fill=(15, 15, 22, 185),
-        outline=(255, 215, 0, 200),
-        width=2,
+        fill=(15, 15, 22, 195),
+        outline=(255, 215, 0, 220),
+        width=3,
     )
     draw.text(
         (540, 63),
@@ -401,7 +356,7 @@ def make_subtitle_frame(phrase, font, highlight=True):
     cur = ""
     for w in words:
         test = (cur + " " + w).strip()
-        if len(test) <= 18:
+        if len(test) <= 16:
             cur = test
         else:
             if cur:
@@ -411,16 +366,16 @@ def make_subtitle_frame(phrase, font, highlight=True):
         lines.append(cur)
     lines = lines[:2]
 
-    line_h = 88
+    line_h = 92
     total_h = len(lines) * line_h
     start_y = (340 - total_h) // 2 + line_h // 2
 
-    box_top = max(20, start_y - line_h // 2 - 22)
-    box_bot = min(320, start_y + (len(lines) - 1) * line_h + line_h // 2 + 22)
+    box_top = max(18, start_y - line_h // 2 - 22)
+    box_bot = min(322, start_y + (len(lines) - 1) * line_h + line_h // 2 + 22)
     draw.rounded_rectangle(
-        [90, box_top, 990, box_bot],
+        [75, box_top, 1005, box_bot],
         radius=28,
-        fill=(10, 10, 16, 175),
+        fill=(10, 10, 16, 185),
     )
 
     text_color = "#FFD700" if highlight else "#FFFFFF"
@@ -432,7 +387,7 @@ def make_subtitle_frame(phrase, font, highlight=True):
             font=font,
             fill=text_color,
             anchor="mm",
-            stroke_width=4,
+            stroke_width=5,
             stroke_fill="#000000",
         )
     return np.array(img)
@@ -457,10 +412,10 @@ def upload_to_channel(token_env_name, video_path, title, description, tags):
             "title": safe_title,
             "description": safe_desc,
             "tags": tags,
-            "categoryId": "22",
+            "categoryId": "27",  # Education category
         },
         "status": {
-            "privacyStatus": "public",
+            "privacyStatus": UPLOAD_PRIVACY,
             "selfDeclaredMadeForKids": False,
         },
     }
@@ -490,7 +445,7 @@ def main():
     script = content["script"]
     paragraphs = [p.strip() for p in script.split("\n") if p.strip()]
 
-    part_files = asyncio.run(generate_expressive_voice(paragraphs))
+    part_files = asyncio.run(generate_consistent_voice(paragraphs))
     audio_clips = []
     para_timings = []
     cur_t = 0.0
@@ -500,17 +455,18 @@ def main():
         para_timings.append((paragraphs[idx], cur_t, cur_t + ac.duration))
         cur_t += ac.duration
         if idx < len(part_files) - 1:
-            sil = make_silence_clip(0.28)
+            sil = make_silence_clip(0.22)
             audio_clips.append(sil)
-            cur_t += 0.28
+            cur_t += 0.22
 
     voice_audio = concatenate_audioclips(audio_clips)
-    total_dur = voice_audio.duration + 0.5
+    total_dur = voice_audio.duration + 0.4
     bgm = generate_ambient_bgm(total_dur)
     final_audio = CompositeAudioClip([voice_audio, bgm]).set_duration(total_dur)
 
+    # 12 clips taaki har ~2.5-3 second mein visual badle
     pixabay_key = os.environ.get("PIXABAY_API_KEY", "").strip()
-    clip_paths = download_pixabay_clips(pixabay_key, search_q, count=8)
+    clip_paths = download_pixabay_clips(pixabay_key, search_q, count=12)
 
     if clip_paths:
         seg_dur = total_dur / len(clip_paths)
@@ -527,21 +483,22 @@ def main():
     else:
         bg_video = ColorClip((1080, 1920), color=(15, 18, 28)).set_duration(total_dur)
 
-    dark_overlay = ColorClip((1080, 1920), color=(0, 0, 0)).set_opacity(0.32).set_duration(total_dur)
+    dark_overlay = ColorClip((1080, 1920), color=(0, 0, 0)).set_opacity(0.35).set_duration(total_dur)
     header_clip = ImageClip(make_header_badge()).set_position(("center", 110)).set_duration(total_dur)
 
     font_path = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"
     if not os.path.exists(font_path):
         font_path = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
     try:
-        sub_font = ImageFont.truetype(font_path, 54)
+        sub_font = ImageFont.truetype(font_path, 58)
     except Exception:
         sub_font = ImageFont.load_default()
 
     sub_clips = []
     for para_text, p_start, p_end in para_timings:
         words = para_text.split()
-        chunks = [" ".join(words[i : i + 4]) for i in range(0, len(words), 4)]
+        # 3-3 words ke bade aur crisp captions
+        chunks = [" ".join(words[i : i + 3]) for i in range(0, len(words), 3)]
         if not chunks:
             continue
         c_dur = (p_end - p_start) / len(chunks)
@@ -551,7 +508,7 @@ def main():
                 ImageClip(frame)
                 .set_start(p_start + c_idx * c_dur)
                 .set_duration(c_dur)
-                .set_position(("center", 1280))
+                .set_position(("center", 1260))
             )
             sub_clips.append(ic)
 
@@ -576,12 +533,13 @@ def main():
     clean_title = paragraphs[0].replace("?", "").strip()
     if len(clean_title) > 65:
         clean_title = " ".join(clean_title.split()[:9])
-    yt_title = f"{clean_title} #shorts #motivation #money"
+    yt_title = f"{clean_title} #shorts #personalfinance #money"
     yt_desc = (
         f"{script}\n\n"
-        "#shorts #youtubeshorts #hindishorts #moneymindset #success #wealth"
+        "Note: Yeh video sirf jaankari aur educational purposes ke liye hai, koi financial advice nahi hai.\n\n"
+        "#shorts #youtubeshorts #hindishorts #moneymindhindi #personalfinance #sip #saving"
     )
-    yt_tags = ["shorts", "hindi motivation", "money mindset", "success", "wealth"]
+    yt_tags = ["shorts", "personal finance hindi", "money mind hindi", "sip", "saving tips", "hindi finance"]
 
     upload_to_channel("TOKEN_JSON", output_file, yt_title, yt_desc, yt_tags)
 
