@@ -4,16 +4,18 @@ import json
 import time
 import random
 import asyncio
+import urllib.parse
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone, timedelta
 import requests
 import edge_tts
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageEnhance
 
 if not hasattr(Image, "ANTIALIAS"):
     Image.ANTIALIAS = Image.Resampling.LANCZOS
 
 from moviepy.editor import (
-    VideoFileClip,
     ImageClip,
     AudioFileClip,
     ColorClip,
@@ -29,12 +31,74 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
 HISTORY_FILE = "used_topics.json"
-
-# Ek hi consistent aur confident awaaz pure video mein (behtar trust aur retention ke liye)
 DEFAULT_VOICE = "hi-IN-MadhurNeural"
 
-# "private" rakhein test ke liye, ya live upload ke liye "public" kar dein
+# Test ke liye "private" rakhein, live upload ke liye "public" karein
 UPLOAD_PRIVACY = "public"
+
+# Subah aur shaam ke liye alag-alag live Google News India search queries
+MORNING_NEWS_QUERIES = [
+    "RBI personal finance India savings FD",
+    "Gold price SIP mutual fund India news",
+    "income tax saving rule India latest",
+    "bank interest rate PPF India latest",
+]
+
+EVENING_NEWS_QUERIES = [
+    "UPI online scam fraud alert India",
+    "credit card new rule charges India",
+    "loan EMI RBI guideline India",
+    "SEBI alert fake stock tips India",
+]
+
+BACKUP_MORNING = [
+    {
+        "topic": "Rule of 72 money doubling formula",
+        "source_title": "Standard financial rule of 72",
+        "source_link": "",
+        "script": (
+            "आपका पैसा कितने साल में दोगुना होगा, इसका हिसाब सिर्फ दो सेकंड में कैसे लगाएं?\n"
+            "फाइनेंस के नियम के अनुसार बस बहत्तर को अपने ब्याज दर से भाग दे दीजिए, जैसे अगर आठ प्रतिशत रिटर्न मिले तो करीब नौ साल में पैसा डबल हो सकता है।\n"
+            "अगर वही पैसा बैंक खाते में तीन प्रतिशत पर पड़ा रहे, तो उसे डबल होने में लगभग चौबीस साल लग जाएंगे।\n"
+            "इसलिए पैसा जमा करने से पहले उसका असली रिटर्न और बहत्तर का यह नियम ज़रूर चेक करें।"
+        ),
+        "visuals": [
+            "dark luxury Indian financial desk with glowing golden chart floating over marble table, cinematic vertical 9:16",
+            "golden coins stacking up on a dark marble table with dramatic warm light rays, vertical 9:16",
+            "vintage hourglass next to Indian currency notes fading softly in moody lighting, vertical 9:16",
+            "minimal glowing upward financial arrow against dark navy blue background, vertical 9:16",
+        ],
+    }
+]
+
+BACKUP_EVENING = [
+    {
+        "topic": "Credit card minimum due interest trap",
+        "source_title": "Standard RBI credit card billing awareness",
+        "source_link": "",
+        "script": (
+            "क्रेडिट कार्ड का सिर्फ मिनिमम ड्यू भरने की एक गलती आपको भारी कर्ज में कैसे डुबो सकती है?\n"
+            "लोग सोचते हैं कि मिनिमम ड्यू भरने से लेट फीस बच गई, पर बाकी बची रकम पर सालाना लगभग तीस से चालीस प्रतिशत तक ब्याज लग सकता है।\n"
+            "इतना ही नहीं, नई खरीदारी पर ब्याज-मुक्त समय भी खत्म हो सकता है और पहले ही दिन से ब्याज जुड़ने लगता है।\n"
+            "इसलिए क्रेडिट कार्ड का बिल हमेशा पूरा भरने की कोशिश करें, वरना मिनिमम ड्यू आपके लिए बड़ा बोझ बन सकता है।"
+        ),
+        "visuals": [
+            "dark glowing credit card trapped inside a golden metallic web on black background, dramatic vertical 9:16",
+            "rising red warning arrow chart next to a sleek black credit card in moody dark studio, vertical 9:16",
+            "pile of ticking clocks and glowing percentage symbols floating around a dark leather wallet, vertical 9:16",
+            "calm glowing shield protecting a dark wallet in soft golden light, clean financial theme, vertical 9:16",
+        ],
+    }
+]
+
+
+def get_current_slot():
+    env_slot = os.environ.get("SLOT_MODE", "").strip().lower()
+    if env_slot in ("morning", "evening"):
+        return env_slot
+    ist = timezone(timedelta(hours=5, minutes=30))
+    hour = datetime.now(ist).hour
+    return "morning" if 4 <= hour < 15 else "evening"
 
 
 def load_history():
@@ -52,58 +116,53 @@ def load_history():
 def save_history(history_list):
     try:
         with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(
-                history_list[-300:],
-                f,
-                ensure_ascii=False,
-                indent=2,
-            )
+            json.dump(history_list[-400:], f, ensure_ascii=False, indent=2)
     except Exception as e:
         print("History save warning:", e)
 
 
-backup_data = [
-    {
-        "topic": "Daily 50 rupee SIP compounding rule India",
-        "search": "money saving coins calculator",
-        "script": (
-            "रोज़ सिर्फ़ पचास रुपये की बचत आपकी पूरी ज़िंदगी कैसे बदल सकती है?\n"
-            "अगर आप चाय-नाश्ते से रोज़ पचास रुपये बचाते हैं, तो महीने के पंद्रह सौ रुपये होते हैं।\n"
-            "बैंक में रखने पर महंगाई इसकी कीमत घटाती है, लेकिन अगर यही पैसा पंद्रह साल के लिए एसआईपी में लगे, तो आपका जमा पैसा करीब ढाई गुना से ज़्यादा बढ़ सकता है।\n"
-            "तो अगली बार पचास रुपये फिजूल खर्च करने से पहले खुद से पूछें, क्या आपको आज का शौक चाहिए या कल की आज़ादी?"
-        ),
-    },
-    {
-        "topic": "50 30 20 salary budgeting rule India",
-        "search": "wallet budget office finance",
-        "script": (
-            "सैलरी आते ही दस तारीख़ तक पूरा पैसा ख़त्म क्यों हो जाता है?\n"
-            "क्योंकि नब्बे प्रतिशत लोग बिना किसी हिसाब के पहले शौक पर खर्च करते हैं।\n"
-            "अमीर बनने का सबसे आसान नियम है पचास-तीस-बीस फॉर्मूला, यानी पचास प्रतिशत ज़रूरत, तीस प्रतिशत इच्छा, और कम से कम बीस प्रतिशत सीधे बचत व निवेश में डालें।\n"
-            "यह एक छोटा सा नियम अपनाकर देखिए, अगले महीने से ही आपका बैंक बैलेंस खाली नहीं रहेगा।"
-        ),
-    },
-    {
-        "topic": "No cost EMI hidden truth shopping trap",
-        "search": "credit card online shopping",
-        "script": (
-            "क्या नो-कॉस्ट ईएमआई वाकई बिल्कुल मुफ्त होती है?\n"
-            "जब आप बिना ब्याज के फोन या टीवी लेते हैं, तो बैंक प्रोसेसिंग फीस और जीएसटी के नाम पर धीरे से पैसा काटता है।\n"
-            "ऊपर से आसान किश्तों के चक्कर में लोग अपनी औकात से ज़्यादा महंगी चीज़ें खरीदकर कर्ज में फंस जाते हैं।\n"
-            "इसलिए अगली बार नो-कॉस्ट ईएमआई पर क्लिक करने से पहले उसकी असली कीमत जरूर जोड़ लेना।"
-        ),
-    },
-    {
-        "topic": "24 hour rule before impulsive buying",
-        "search": "shopping wallet money",
-        "script": (
-            "फिजूलखर्ची रोकने का यह एक नियम आपका हर साल हजारों रुपया बचा सकता है।\n"
-            "जब भी ऑनलाइन या बाज़ार में कोई महंगी चीज़ खरीदने का मन करे, तो उसे तुरंत मत खरीदिए।\n"
-            "पूरे चौबीस घंटे रुकिए और सोचिए, कि क्या आपको सच में इसकी ज़रूरत है या यह सिर्फ़ दिखावा है।\n"
-            "अस्सी प्रतिशत मामलों में अगले दिन आपकी इच्छा खुद खत्म हो जाएगी, और आपका कीमती पैसा बच जाएगा।"
-        ),
-    },
-]
+def fetch_live_india_finance_news(slot, used_topics):
+    queries = MORNING_NEWS_QUERIES if slot == "morning" else EVENING_NEWS_QUERIES
+    random.shuffle(queries)
+    headers = {"User-Agent": "Mozilla/5.0"}
+
+    for q in queries:
+        try:
+            eq = urllib.parse.quote(q)
+            rss_url = f"https://news.google.com/rss/search?q={eq}+when:7d&hl=en-IN&gl=IN&ceid=IN:en"
+            r = requests.get(rss_url, headers=headers, timeout=15)
+            if r.status_code != 200:
+                continue
+            root = ET.fromstring(r.content)
+            items = root.findall(".//item")
+            random.shuffle(items)
+            for item in items:
+                title_el = item.find("title")
+                link_el = item.find("link")
+                pub_el = item.find("pubDate")
+                source_el = item.find("source")
+
+                title = (title_el.text or "").strip() if title_el is not None else ""
+                link = (link_el.text or "").strip() if link_el is not None else ""
+                pub_date = (pub_el.text or "").strip() if pub_el is not None else ""
+                source_name = (source_el.text or "").strip() if source_el is not None else "Google News India"
+
+                if not title or len(title) < 20:
+                    continue
+                # Duplicate check (exact ya kaafi milti-julti headline skip karein)
+                short_key = " ".join(title.lower().split()[:5])
+                if any(short_key in u.lower() or title.lower() in u.lower() for u in used_topics):
+                    continue
+                print(f"Live news fetched ({source_name}): {title}")
+                return {
+                    "title": title,
+                    "link": link,
+                    "pub_date": pub_date,
+                    "source": source_name,
+                }
+        except Exception as e:
+            print(f"RSS fetch warning for '{q}': {e}")
+    return None
 
 
 def extract_json_object(text):
@@ -114,40 +173,44 @@ def extract_json_object(text):
     return json.loads(cleaned, strict=False)
 
 
-def get_ai_content(used_topics):
+def get_ai_content(used_topics, slot):
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    backups = BACKUP_MORNING if slot == "morning" else BACKUP_EVENING
+
+    live_news = fetch_live_india_finance_news(slot, used_topics)
+
     if not api_key:
         print("GEMINI_API_KEY missing, using backup.")
-        avail = [b for b in backup_data if b["topic"] not in used_topics]
-        return random.choice(avail or backup_data)
+        return random.choice(backups)
 
-    avoid_text = ", ".join(used_topics[-60:]) if used_topics else "none"
-    seed_angle = random.choice([
-        "practical SIP and compounding calculation with Indian rupees",
-        "salary management and 50-30-20 budgeting rule",
-        "hidden credit card minimum due and no-cost EMI traps",
-        "emergency fund and where to keep savings safely",
-        "middle class money mistakes and lifestyle inflation",
-        "how to build a second income stream from zero",
-        "psychology of smart spending and 24-hour rule",
-        "difference between assets and liabilities with everyday examples",
-    ])
+    if live_news:
+        news_context = (
+            f"REAL VERIFIED NEWS HEADLINE ({live_news['pub_date']} from {live_news['source']}): "
+            f"{live_news['title']}\n"
+        )
+        factual_rule = (
+            "STRICT FACTUAL RULE: Base the ENTIRE script ONLY on this real news headline and well-established basic "
+            "Indian personal finance rules directly related to it. DO NOT invent fake statistics, fake percentages, "
+            "fake dates, or guaranteed return promises. If the headline does not state an exact number, speak in general "
+            "accurate terms."
+        )
+    else:
+        news_context = "No live RSS news fetched right now."
+        factual_rule = (
+            "Use ONLY universally accepted, verified basic Indian personal finance facts. "
+            "DO NOT invent fake numbers or guaranteed returns."
+        )
 
     prompt = (
-        "You are a viral Hindi YouTube Shorts scriptwriter for 'Money Mind Hindi'. "
-        f"Generate ONE unique, super-practical personal finance topic focused on: {seed_angle}. "
-        f"Strictly DO NOT repeat or resemble any of these past topics: [{avoid_text}]. "
-        "Return ONLY valid JSON with 3 keys:\n"
-        '- "topic" (5-7 unique English words)\n'
-        '- "search" (2-3 English stock video keywords like "money calculator bank")\n'
-        '- "script" (EXACTLY 4 short Hindi paragraphs separated by \\n, 75 to 90 Hindi words in Devanagari only, 30-40 seconds).\n'
-        "Rules for script:\n"
-        "1. Paragraph 1 MUST be a punchy 2-second curiosity hook question with a realistic number or everyday situation.\n"
-        "2. Paragraph 2 explains the common mistake most Indians make.\n"
-        "3. Paragraph 3 gives the simple rule, math, or smart habit.\n"
-        "4. Paragraph 4 gives a crisp takeaway that loops back to Paragraph 1.\n"
-        "Use natural commas (,) for breathing pauses. Write numbers in Hindi words for clean TTS pronunciation. "
-        "No emojis, no < or > symbols, no English words inside script."
+        f"You are a factual Hindi YouTube Shorts scriptwriter for 'Money Mind Hindi'.\n"
+        f"Current slot: {slot.upper()}.\n"
+        f"{news_context}\n"
+        f"{factual_rule}\n"
+        f"Avoid repeating these past topics: [{', '.join(used_topics[-60:])}].\n"
+        "Return ONLY valid JSON with these 3 exact keys:\n"
+        '- "topic": short unique English identifier (6-10 words)\n'
+        '- "script": EXACTLY 4 short Hindi paragraphs separated by \\n (75 to 90 words in Devanagari ONLY, natural conversational Hindi, numbers written in Hindi words for clean TTS, natural commas for pauses, zero emojis, zero English letters)\n'
+        '- "visuals": JSON list of EXACTLY 4 vivid English image prompts (one per paragraph) for vertical 9:16 dark-gold luxury cinematic finance illustrations. NO text, NO letters, NO cartoons, NO vampires, NO watermarks.\n'
     )
 
     models = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
@@ -156,14 +219,14 @@ def get_ai_content(used_topics):
         url = f"{base}/{model}:generateContent?key={api_key}"
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.9},
+            "generationConfig": {"temperature": 0.45},
         }
         for attempt in range(3):
             try:
                 r = requests.post(url, json=payload, timeout=30)
                 if r.status_code == 503:
-                    print(f"Gemini {model} busy (503). Waiting 12s (retry {attempt + 1}/3)...")
-                    time.sleep(12)
+                    print(f"Gemini {model} busy (503). Retry {attempt + 1}/3...")
+                    time.sleep(10)
                     continue
                 res_json = r.json()
                 if "candidates" not in res_json:
@@ -172,48 +235,72 @@ def get_ai_content(used_topics):
                 raw_text = res_json["candidates"][0]["content"]["parts"][0]["text"].strip()
                 parsed = extract_json_object(raw_text)
                 script = parsed.get("script", "").replace("*", "").replace("<", "").replace(">", "").strip()
-                topic_name = parsed.get("topic", "").strip()
+                topic_name = (live_news["title"] if live_news else parsed.get("topic", "")).strip()
+                visuals = parsed.get("visuals", [])
                 lines = [l.strip() for l in script.split("\n") if l.strip()]
+
                 if (
                     topic_name
                     and len(lines) >= 3
+                    and len(visuals) >= 4
                     and len(script.split()) >= 50
-                    and topic_name not in used_topics
                 ):
-                    print(f"AI Topic Generated ({model}): {topic_name}")
+                    print(f"AI Script ready ({slot} | {model}): {topic_name}")
                     return {
                         "topic": topic_name,
-                        "search": parsed.get("search", "money finance calculator"),
+                        "source_title": live_news["title"] if live_news else topic_name,
+                        "source_link": live_news["link"] if live_news else "",
                         "script": "\n".join(lines[:4]),
+                        "visuals": visuals[:4],
                     }
             except Exception as e:
                 print(f"Gemini {model} parse error:", e)
                 if attempt < 2:
-                    time.sleep(8)
+                    time.sleep(6)
 
-    print("Falling back to backup_data.")
-    avail = [b for b in backup_data if b["topic"] not in used_topics]
-    return random.choice(avail or backup_data)
+    print("Falling back to verified backup.")
+    return random.choice(backups)
+
+
+def generate_ai_image(prompt_text, out_path, seed=101):
+    style_suffix = (
+        ", luxury dark navy and gold cinematic financial editorial illustration, "
+        "ultra clean photorealistic lighting, dramatic shadows, vertical 9:16 composition, "
+        "NO text, NO numbers, NO watermark, NO cartoon, NO human face"
+    )
+    full_prompt = f"{prompt_text}{style_suffix}"
+    encoded = urllib.parse.quote(full_prompt, safe="")
+    url = f"https://image.pollinations.ai/prompt/{encoded}?width=720&height=1280&model=flux&seed={seed}&nologo=true"
+    for attempt in range(4):
+        try:
+            r = requests.get(url, timeout=90)
+            if r.status_code == 200 and len(r.content) > 15000:
+                with open(out_path, "wb") as f:
+                    f.write(r.content)
+                im = Image.open(out_path).convert("RGB").resize((1080, 1920), Image.Resampling.LANCZOS)
+                im = ImageEnhance.Contrast(im).enhance(1.12)
+                im.save(out_path, "JPEG", quality=92)
+                print(f"Generated AI visual: {out_path}")
+                return True
+            print(f"Image retry {attempt + 1}/4 (status {r.status_code})...")
+        except Exception as e:
+            print(f"Image error retry {attempt + 1}/4: {e}")
+        time.sleep(4)
+    return False
 
 
 async def generate_consistent_voice(paragraphs):
-    # Har paragraph mein alag pacing aur pitch shift, par awaaz EK hi rahegi
     styles = [
-        {"rate": "+8%", "pitch": "+2Hz"},  # Hook tez aur sharp
-        {"rate": "+4%", "pitch": "+0Hz"},  # Problem clear
-        {"rate": "+3%", "pitch": "+1Hz"},  # Solution / Math aaraam se
-        {"rate": "+5%", "pitch": "+0Hz"},  # Takeaway punchy
+        {"rate": "+8%", "pitch": "+2Hz"},
+        {"rate": "+4%", "pitch": "+0Hz"},
+        {"rate": "+3%", "pitch": "+1Hz"},
+        {"rate": "+5%", "pitch": "+0Hz"},
     ]
     part_files = []
     for idx, text in enumerate(paragraphs):
         st = styles[min(idx, len(styles) - 1)]
         fname = f"voice_part_{idx}.mp3"
-        comm = edge_tts.Communicate(
-            text,
-            DEFAULT_VOICE,
-            rate=st["rate"],
-            pitch=st["pitch"],
-        )
+        comm = edge_tts.Communicate(text, DEFAULT_VOICE, rate=st["rate"], pitch=st["pitch"])
         await comm.save(fname)
         part_files.append(fname)
     return part_files
@@ -228,18 +315,12 @@ def make_silence_clip(duration=0.22, fps=44100):
 def generate_ambient_bgm(duration, fps=44100):
     total_samples = int(fps * duration)
     t = np.linspace(0, duration, total_samples, endpoint=False)
-    chord_sets = [
-        [110.0, 130.81, 164.81, 220.0],
-        [98.0, 123.47, 146.83, 196.0],
-        [130.81, 164.81, 196.0, 261.63],
-    ]
-    freqs = random.choice(chord_sets)
+    freqs = random.choice([[110.0, 130.81, 164.81, 220.0], [98.0, 123.47, 146.83, 196.0]])
     wave = np.zeros_like(t)
     for f in freqs:
         wave += np.sin(2 * np.pi * f * t)
     swell = 0.65 + 0.35 * np.sin(2 * np.pi * 0.18 * t)
-    # Dheema aur clean background music taaki voice clear rahe
-    wave = (wave / len(freqs)) * swell * 0.032
+    wave = (wave / len(freqs)) * swell * 0.030
     fade_len = min(int(fps * 1.2), total_samples // 4)
     if fade_len > 0:
         wave[:fade_len] *= np.linspace(0, 1, fade_len)
@@ -248,82 +329,17 @@ def generate_ambient_bgm(duration, fps=44100):
     return AudioArrayClip(stereo, fps=fps).set_duration(duration)
 
 
-def download_pixabay_clips(api_key, primary_query, count=12):
-    extra_pool = [
-        "money finance business",
-        "stock market chart graph",
-        "counting cash money",
-        "businessman laptop office",
-        "calculator budget saving",
-        "credit card banking payment",
-        "modern city skyline timelapse",
-        "gold coins wealth",
-    ]
-    random.shuffle(extra_pool)
-    queries = [primary_query] + extra_pool
-    downloaded = []
-    used_ids = set()
-    if not api_key:
-        return downloaded
-    for q in queries:
-        if len(downloaded) >= count:
-            break
-        try:
-            page = random.randint(1, 3)
-            eq = requests.utils.quote(q)
-            url = (
-                f"https://pixabay.com/api/videos/?key={api_key}"
-                f"&q={eq}&per_page=15&page={page}&safesearch=true"
-            )
-            res = requests.get(url, timeout=20).json()
-            hits = res.get("hits", [])
-            random.shuffle(hits)
-            for hit in hits:
-                vid_id = hit.get("id")
-                if vid_id in used_ids:
-                    continue
-                videos = hit.get("videos", {})
-                v_info = (
-                    videos.get("medium")
-                    or videos.get("small")
-                    or videos.get("large")
-                )
-                if v_info and v_info.get("url"):
-                    fname = f"clip_{len(downloaded)}.mp4"
-                    data = requests.get(v_info["url"], timeout=35).content
-                    with open(fname, "wb") as f:
-                        f.write(data)
-                    if os.path.getsize(fname) > 50000:
-                        used_ids.add(vid_id)
-                        downloaded.append(fname)
-                    if len(downloaded) >= count:
-                        break
-        except Exception:
-            pass
-    return downloaded
-
-
-def format_vertical_clip(clip_path, target_duration):
-    vc = VideoFileClip(clip_path).without_audio()
-    if not vc.duration or vc.duration <= 0.2:
-        raise ValueError("Invalid video duration")
-    if vc.duration < target_duration:
-        loops = int(target_duration // vc.duration) + 1
-        vc = concatenate_videoclips([vc] * loops)
-    vc = vc.subclip(0, target_duration)
-    w, h = vc.size
-    target_ratio = 1080 / 1920
-    current_ratio = w / h
-    if current_ratio > target_ratio:
-        new_w = int(h * target_ratio)
-        vc = vc.crop(x_center=w / 2, width=new_w, y_center=h / 2, height=h)
+def make_zoom_image_clip(img_path, duration, zoom_in=True):
+    if not img_path or not os.path.exists(img_path):
+        return ColorClip((1080, 1920), color=(14, 18, 28)).set_duration(duration)
+    base = ImageClip(img_path).set_duration(duration)
+    if zoom_in:
+        return base.resize(lambda t: 1.0 + 0.08 * (t / max(duration, 0.1))).set_position("center")
     else:
-        new_h = int(w / target_ratio)
-        vc = vc.crop(x_center=w / 2, width=w, y_center=h / 2, height=new_h)
-    return vc.resize((1080, 1920))
+        return base.resize(lambda t: 1.08 - 0.08 * (t / max(duration, 0.1))).set_position("center")
 
 
-def make_header_badge():
+def make_header_badge(slot):
     img = Image.new("RGBA", (1080, 140), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     font_path = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
@@ -332,19 +348,14 @@ def make_header_badge():
     except Exception:
         badge_font = ImageFont.load_default()
     draw.rounded_rectangle(
-        [300, 30, 780, 96],
+        [270, 30, 810, 96],
         radius=32,
-        fill=(15, 15, 22, 195),
-        outline=(255, 215, 0, 220),
+        fill=(12, 14, 22, 205),
+        outline=(255, 215, 0, 230),
         width=3,
     )
-    draw.text(
-        (540, 63),
-        "MONEY MIND HINDI",
-        fill="#FFD700",
-        font=badge_font,
-        anchor="mm",
-    )
+    label = "MONEY MIND HINDI • AM" if slot == "morning" else "MONEY MIND HINDI • PM"
+    draw.text((540, 63), label, fill="#FFD700", font=badge_font, anchor="mm")
     return np.array(img)
 
 
@@ -372,11 +383,7 @@ def make_subtitle_frame(phrase, font, highlight=True):
 
     box_top = max(18, start_y - line_h // 2 - 22)
     box_bot = min(322, start_y + (len(lines) - 1) * line_h + line_h // 2 + 22)
-    draw.rounded_rectangle(
-        [75, box_top, 1005, box_bot],
-        radius=28,
-        fill=(10, 10, 16, 185),
-    )
+    draw.rounded_rectangle([70, box_top, 1010, box_bot], radius=28, fill=(8, 10, 16, 195))
 
     text_color = "#FFD700" if highlight else "#FFFFFF"
     for idx, line in enumerate(lines):
@@ -412,7 +419,7 @@ def upload_to_channel(token_env_name, video_path, title, description, tags):
             "title": safe_title,
             "description": safe_desc,
             "tags": tags,
-            "categoryId": "27",  # Education category
+            "categoryId": "27",
         },
         "status": {
             "privacyStatus": UPLOAD_PRIVACY,
@@ -420,11 +427,7 @@ def upload_to_channel(token_env_name, video_path, title, description, tags):
         },
     }
     media = MediaFileUpload(video_path, chunksize=5 * 1024 * 1024, resumable=True)
-    request = youtube.videos().insert(
-        part="snippet,status",
-        body=body,
-        media_body=media,
-    )
+    request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
     response = None
     while response is None:
         try:
@@ -438,11 +441,16 @@ def upload_to_channel(token_env_name, video_path, title, description, tags):
 
 
 def main():
+    slot = get_current_slot()
+    print(f"Running Money Mind Hindi for slot: {slot.upper()}")
+
     used_topics = load_history()
-    content = get_ai_content(used_topics)
+    content = get_ai_content(used_topics, slot)
     topic = content["topic"]
-    search_q = content["search"]
+    source_title = content.get("source_title", "")
+    source_link = content.get("source_link", "")
     script = content["script"]
+    visual_prompts = content.get("visuals", [])
     paragraphs = [p.strip() for p in script.split("\n") if p.strip()]
 
     part_files = asyncio.run(generate_consistent_voice(paragraphs))
@@ -464,27 +472,19 @@ def main():
     bgm = generate_ambient_bgm(total_dur)
     final_audio = CompositeAudioClip([voice_audio, bgm]).set_duration(total_dur)
 
-    # 12 clips taaki har ~2.5-3 second mein visual badle
-    pixabay_key = os.environ.get("PIXABAY_API_KEY", "").strip()
-    clip_paths = download_pixabay_clips(pixabay_key, search_q, count=12)
+    os.makedirs("scenes", exist_ok=True)
+    bg_clips = []
+    seed_base = random.randint(1000, 99999)
+    for idx, (para_text, p_start, p_end) in enumerate(para_timings):
+        seg_dur = (p_end - p_start) + (0.22 if idx < len(para_timings) - 1 else 0.4)
+        v_prompt = visual_prompts[idx] if idx < len(visual_prompts) else "luxury golden financial chart dark background"
+        img_path = f"scenes/scene_{idx}.jpg"
+        ok = generate_ai_image(v_prompt, img_path, seed=seed_base + idx)
+        bg_clips.append(make_zoom_image_clip(img_path if ok else None, seg_dur, zoom_in=(idx % 2 == 0)))
 
-    if clip_paths:
-        seg_dur = total_dur / len(clip_paths)
-        bg_clips = []
-        for cp in clip_paths:
-            try:
-                bg_clips.append(format_vertical_clip(cp, seg_dur))
-            except Exception:
-                pass
-        if bg_clips:
-            bg_video = concatenate_videoclips(bg_clips, method="compose").set_duration(total_dur)
-        else:
-            bg_video = ColorClip((1080, 1920), color=(15, 18, 28)).set_duration(total_dur)
-    else:
-        bg_video = ColorClip((1080, 1920), color=(15, 18, 28)).set_duration(total_dur)
-
-    dark_overlay = ColorClip((1080, 1920), color=(0, 0, 0)).set_opacity(0.35).set_duration(total_dur)
-    header_clip = ImageClip(make_header_badge()).set_position(("center", 110)).set_duration(total_dur)
+    bg_video = concatenate_videoclips(bg_clips, method="compose").set_duration(total_dur)
+    dark_overlay = ColorClip((1080, 1920), color=(0, 0, 0)).set_opacity(0.28).set_duration(total_dur)
+    header_clip = ImageClip(make_header_badge(slot)).set_position(("center", 110)).set_duration(total_dur)
 
     font_path = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"
     if not os.path.exists(font_path):
@@ -497,7 +497,6 @@ def main():
     sub_clips = []
     for para_text, p_start, p_end in para_timings:
         words = para_text.split()
-        # 3-3 words ke bade aur crisp captions
         chunks = [" ".join(words[i : i + 3]) for i in range(0, len(words), 3)]
         if not chunks:
             continue
@@ -534,12 +533,17 @@ def main():
     if len(clean_title) > 65:
         clean_title = " ".join(clean_title.split()[:9])
     yt_title = f"{clean_title} #shorts #personalfinance #money"
+
+    source_block = f"\n\nSource Reference: {source_title}"
+    if source_link:
+        source_block += f"\n{source_link}"
+
     yt_desc = (
-        f"{script}\n\n"
+        f"{script}{source_block}\n\n"
         "Note: Yeh video sirf jaankari aur educational purposes ke liye hai, koi financial advice nahi hai.\n\n"
-        "#shorts #youtubeshorts #hindishorts #moneymindhindi #personalfinance #sip #saving"
+        "#shorts #youtubeshorts #hindishorts #moneymindhindi #personalfinance #money"
     )
-    yt_tags = ["shorts", "personal finance hindi", "money mind hindi", "sip", "saving tips", "hindi finance"]
+    yt_tags = ["shorts", "personal finance hindi", "money mind hindi", "finance news", "hindi finance"]
 
     upload_to_channel("TOKEN_JSON", output_file, yt_title, yt_desc, yt_tags)
 
