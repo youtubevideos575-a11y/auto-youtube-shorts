@@ -22,14 +22,33 @@ USED_TOPICS_FILE = "used_topics.json"
 HINDI_VOICE = "hi-IN-MadhurNeural"
 ENGLISH_VOICE = "en-US-ChristopherNeural"
 
-VOICE_RATE = "-2%"
-VOICE_PITCH = "-2Hz"
+VOICE_RATE = "-4%"
+VOICE_PITCH = "-4Hz"
 BGM_VOLUME = 0.12
 
 TARGET_EPISODE_CHARS = int(os.environ.get("TARGET_EPISODE_CHARS", "120000"))
 MAX_STAGE_RETRIES = 2
 UPLOAD_PRIVACY = "private"
 TOKEN_ENV_NAME = "TOKEN_JSON"
+
+SUBTITLE_FIX_MAP = {
+    "गरी": "गिरी",
+    "जसनिे": "जिसने",
+    "हस्सिों": "हिस्सों",
+    "सीनयर": "सीनियर",
+    "टकी": "टिकी",
+    "कसी": "किसी",
+    "दनि": "दिन",
+    "नकलि": "निकली",
+    "पलि": "पिल",
+    "मनिट": "मिनट",
+    "जतिना": "जितना",
+    "चरिाग": "चिराग",
+    "चतंा": "चिंता",
+    "लए": "लिए",
+    "फॉरबडिन कॉल्ड्रॉन": "फॉरबिडन कॉलड्रॉन",
+    "ओरजिनि जीरो ड्रॉप": "ओरिजिन ज़ीरो-ड्रॉप",
+}
 
 HINDI_INTRO = (
     "भाई, Apex Audio में स्वागत है। कहानी अच्छी लगे तो लाइक और सब्सक्राइब कर देना, "
@@ -46,6 +65,13 @@ ENGLISH_INTRO = (
 ENGLISH_OUTRO = (
     "That's it for this episode on Apex Audio. Subscribe, like, and let us know in the comments."
 )
+
+
+def normalize_hindi_text(text: str) -> str:
+    t = unicodedata.normalize("NFC", text or "")
+    for bad, good in SUBTITLE_FIX_MAP.items():
+        t = re.sub(rf"(?<!\w){re.escape(bad)}(?!\w)", good, t)
+    return t
 
 
 def retry_stage(stage_name: str, fn, retries: int = MAX_STAGE_RETRIES, delay_sec: float = 5.0):
@@ -156,7 +182,7 @@ def download_from_gdrive(url: str) -> tuple:
                 content = r2.content
         txt = content.decode("utf-8", errors="ignore").strip()
         if not txt or txt.lower().startswith("<!doctype html"):
-            raise RuntimeError("Drive फ़ाइल पढ़ी नहीं जा सकी (लिंक Anyone with the link रखें)")
+            raise RuntimeError("Drive फ़ाइल पढ़ी नहीं जा सकी")
         return txt, f"gdrive_{file_id}.txt"
 
     return retry_stage("gdrive_download", _fetch, retries=MAX_STAGE_RETRIES, delay_sec=4.0)
@@ -231,10 +257,6 @@ def get_story_source(used_list):
             return title, chunks[part_idx - 1], key
 
     raise FileNotFoundError("कोई कहानी नहीं मिली।")
-
-
-def normalize_hindi_text(text: str) -> str:
-    return unicodedata.normalize("NFC", text or "")
 
 
 def clean_script_for_tts(raw_text: str) -> str:
@@ -325,8 +347,8 @@ def generate_metadata_and_translation(base_title: str, input_script: str):
     }
 
 
-def _fmt_srt_time(ticks_100ns: int) -> str:
-    ms = int(ticks_100ns / 10_000)
+def _fmt_srt_sec(sec: float) -> str:
+    ms = int(max(0.0, sec) * 1000)
     hrs, rem = divmod(ms, 3_600_000)
     mins, rem = divmod(rem, 60_000)
     secs, ms = divmod(rem, 1_000)
@@ -340,6 +362,30 @@ def _clean_sub_text(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+def _write_clean_srt_from_text(text: str, duration_sec: float, out_srt: str):
+    parts = [p.strip() for p in re.split(r"(?<=[।.!?])\s+", normalize_hindi_text(text)) if p.strip()]
+    lines = []
+    for p in parts:
+        words = p.split()
+        for i in range(0, len(words), 6):
+            chunk = _clean_sub_text(" ".join(words[i:i + 6]))
+            if chunk:
+                lines.append(chunk)
+    if not lines:
+        return
+    total_chars = sum(max(1, len(x)) for x in lines)
+    cur_t = 0.0
+    blocks = []
+    for idx, line in enumerate(lines, start=1):
+        dur = max(1.4, (len(line) / total_chars) * max(duration_sec, 1.0))
+        st = cur_t
+        et = min(max(duration_sec, st + dur), st + dur)
+        blocks.append(f"{idx}\n{_fmt_srt_sec(st)} --> {_fmt_srt_sec(et)}\n{line}\n")
+        cur_t = et
+    with open(out_srt, "w", encoding="utf-8") as f:
+        f.write("\n".join(blocks))
+
+
 def _sanitize_for_voice(text: str, voice: str) -> str:
     cleaned = re.sub(r"\s+", " ", normalize_hindi_text(text)).strip()
     if voice.startswith("en-"):
@@ -349,38 +395,7 @@ def _sanitize_for_voice(text: str, voice: str) -> str:
     return cleaned
 
 
-def _write_srt_from_words(words: list, out_srt: str, words_per_line: int = 4):
-    blocks, idx = [], 1
-    for i in range(0, len(words), words_per_line):
-        chunk = words[i:i + words_per_line]
-        st = chunk[0][0]
-        et = max(st + 9_000_000, chunk[-1][0] + chunk[-1][1])
-        txt = _clean_sub_text(" ".join(w[2] for w in chunk))
-        if txt:
-            blocks.append(f"{idx}\n{_fmt_srt_time(st)} --> {_fmt_srt_time(et)}\n{txt}\n")
-            idx += 1
-    with open(out_srt, "w", encoding="utf-8") as f:
-        f.write("\n".join(blocks))
-
-
-def _write_fallback_srt_from_text(text: str, duration_sec: float, out_srt: str):
-    words = text.split()
-    if not words:
-        return
-    chunks = [" ".join(words[i:i + 4]) for i in range(0, len(words), 4)]
-    step_ticks = int((max(duration_sec, 1.0) / len(chunks)) * 10_000_000)
-    blocks = []
-    for idx, ch in enumerate(chunks):
-        st = idx * step_ticks
-        et = max(st + 9_000_000, (idx + 1) * step_ticks)
-        txt = _clean_sub_text(ch)
-        if txt:
-            blocks.append(f"{idx + 1}\n{_fmt_srt_time(st)} --> {_fmt_srt_time(et)}\n{txt}\n")
-    with open(out_srt, "w", encoding="utf-8") as f:
-        f.write("\n".join(blocks))
-
-
-async def _tts_chunk(text: str, voice: str, out_mp3: str, words_out: list = None):
+async def _tts_chunk(text: str, voice: str, out_mp3: str):
     payload_text = _sanitize_for_voice(text, voice)
     if not payload_text:
         raise RuntimeError(f"आवाज़ के लिए टेक्स्ट खाली है: {voice}")
@@ -400,16 +415,11 @@ async def _tts_chunk(text: str, voice: str, out_mp3: str, words_out: list = None
         for attempt in range(MAX_STAGE_RETRIES + 1):
             try:
                 communicate = edge_tts.Communicate(payload_text, v, rate=VOICE_RATE, pitch=VOICE_PITCH)
-                local_words = []
                 with open(out_mp3, "wb") as af:
                     async for chunk in communicate.stream():
                         if chunk["type"] == "audio":
                             af.write(chunk["data"])
-                        elif chunk["type"] == "WordBoundary" and words_out is not None:
-                            local_words.append((chunk["offset"], chunk["duration"], chunk["text"]))
                 if get_media_duration(out_mp3) > 0.2:
-                    if words_out is not None:
-                        words_out.extend(local_words)
                     return
             except Exception as e:
                 last_err = e
@@ -439,28 +449,19 @@ def _split_for_tts(text: str, max_chars: int = 1600) -> list:
 async def generate_tts_with_srt(text: str, voice: str, out_mp3: str, out_srt: str = None):
     chunks = _split_for_tts(text)
     if len(chunks) == 1:
-        words = [] if out_srt else None
-        await _tts_chunk(chunks[0], voice, out_mp3, words)
+        await _tts_chunk(chunks[0], voice, out_mp3)
         if out_srt:
-            if words:
-                _write_srt_from_words(words, out_srt)
-            else:
-                _write_fallback_srt_from_text(text, get_media_duration(out_mp3), out_srt)
+            _write_clean_srt_from_text(text, get_media_duration(out_mp3), out_srt)
         return
 
-    part_files, all_words, offset_ticks = [], [], 0
+    part_files = []
     list_txt = f"{out_mp3}.parts.txt"
     try:
         for i, ch in enumerate(chunks):
             p_mp3 = f"{out_mp3}.part_{i}.mp3"
-            p_words = [] if out_srt else None
             if not (os.path.exists(p_mp3) and get_media_duration(p_mp3) > 0.2):
-                await _tts_chunk(ch, voice, p_mp3, p_words)
+                await _tts_chunk(ch, voice, p_mp3)
             part_files.append(p_mp3)
-            if out_srt and p_words:
-                for st, dur, tok in p_words:
-                    all_words.append((st + offset_ticks, dur, tok))
-            offset_ticks += int(get_media_duration(p_mp3) * 10_000_000)
             await asyncio.sleep(1.2)
 
         with open(list_txt, "w", encoding="utf-8") as f:
@@ -469,10 +470,7 @@ async def generate_tts_with_srt(text: str, voice: str, out_mp3: str, out_srt: st
         run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_txt, "-c", "copy", out_mp3], retries=1)
 
         if out_srt:
-            if all_words:
-                _write_srt_from_words(all_words, out_srt)
-            else:
-                _write_fallback_srt_from_text(text, get_media_duration(out_mp3), out_srt)
+            _write_clean_srt_from_text(text, get_media_duration(out_mp3), out_srt)
     finally:
         for p in part_files:
             if os.path.exists(p):
@@ -593,13 +591,16 @@ def _find_subtitle_font_name() -> str:
 
 
 def make_segment_video(image_path: str, audio_path: str, out_mp4: str, srt_path: str = None, add_bgm: bool = False):
-    base_vf = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=#090d16"
+    base_vf = (
+        "scale=2048:1152:force_original_aspect_ratio=decrease,"
+        "crop=1920:1080:'(iw-1920)/2+60*sin(t/12)':'(ih-1080)/2+30*cos(t/15)'"
+    )
     vf_filter = base_vf
     if srt_path and os.path.exists(srt_path) and os.path.getsize(srt_path) > 0:
         escaped_srt = os.path.abspath(srt_path).replace("\\", "/").replace(":", "\\:")
         font_name = _find_subtitle_font_name()
         style = (
-            f"FontName={font_name},FontSize=44,Bold=1,"
+            f"FontName={font_name},FontSize=42,Bold=1,"
             "PrimaryColour=&H00F8FAFC,OutlineColour=&H00090D16,BorderStyle=1,"
             "Outline=3,Shadow=2,Alignment=2,MarginL=90,MarginR=90,MarginV=70"
         )
@@ -616,24 +617,22 @@ def make_segment_video(image_path: str, audio_path: str, out_mp4: str, srt_path:
         cmd += ["-map", "0:v", "-map", "1:a"]
     cmd += [
         "-vf", vf_filter,
-        "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
         "-shortest", "-movflags", "+faststart", out_mp4,
     ]
     try:
         run_cmd(cmd, retries=1)
     except RuntimeError:
-        if vf_filter != base_vf:
-            fallback_cmd = [
-                "ffmpeg", "-y", "-loop", "1", "-i", image_path, "-i", audio_path,
-                "-map", "0:v", "-map", "1:a", "-vf", base_vf,
-                "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
-                "-shortest", "-movflags", "+faststart", out_mp4,
-            ]
-            run_cmd(fallback_cmd, retries=1)
-        else:
-            raise
+        fallback_vf = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=#090d16"
+        fallback_cmd = [
+            "ffmpeg", "-y", "-loop", "1", "-i", image_path, "-i", audio_path,
+            "-map", "0:v", "-map", "1:a", "-vf", fallback_vf,
+            "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+            "-shortest", "-movflags", "+faststart", out_mp4,
+        ]
+        run_cmd(fallback_cmd, retries=1)
 
 
 def concat_videos(video_list: list, out_mp4: str):
