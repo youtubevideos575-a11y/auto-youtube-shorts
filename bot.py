@@ -22,12 +22,10 @@ USED_TOPICS_FILE = "used_topics.json"
 HINDI_VOICE = "hi-IN-MadhurNeural"
 ENGLISH_VOICE = "en-US-ChristopherNeural"
 
-# ज़्यादा natural और कम robotic आवाज़ के लिए
 VOICE_RATE = "-4%"
 VOICE_PITCH = "-4Hz"
 BGM_VOLUME = 0.12
 
-# रोज़ ~30 मिनट की कहानी के लिए target chunk (approx Hindi TTS speed ~140-160 words/min)
 TARGET_EPISODE_CHARS = int(os.environ.get("TARGET_EPISODE_CHARS", "24000"))
 
 UPLOAD_PRIVACY = "private"
@@ -51,7 +49,6 @@ ENGLISH_OUTRO = (
 )
 
 
-# ================= Helpers & Subprocess =================
 def run_cmd(cmd, timeout=3600):
     res = subprocess.run(
         cmd,
@@ -146,13 +143,11 @@ def get_story_source(used_list):
     input_text = os.environ.get("INPUT_STORY_TEXT", "").strip()
     input_gdrive = os.environ.get("INPUT_GDRIVE_URL", "").strip()
     forced_part = os.environ.get("INPUT_PART", "").strip()
-
     done = set(used_list)
 
     if input_text:
         chunks = split_into_30min_chunks(input_text)
-        part_idx = int(forced_part) if forced_part.isdigit() and int(forced_part) >= 1 else 1
-        part_idx = min(part_idx, len(chunks))
+        part_idx = min(int(forced_part), len(chunks)) if forced_part.isdigit() and int(forced_part) >= 1 else 1
         title = f"{input_title or 'Episode'} Part {part_idx}" if len(chunks) > 1 else (input_title or "Episode")
         return title, chunks[part_idx - 1], None
 
@@ -176,15 +171,14 @@ def get_story_source(used_list):
         if files:
             chosen = files[-1]
             for fpath in reversed(files):
-                fname = os.path.basename(fpath)
-                if fname not in done:
+                if os.path.basename(fpath) not in done:
                     chosen = fpath
                     break
             fname = os.path.basename(chosen)
             base_title = os.path.splitext(fname)[0].replace("_", " ").title()
             with open(chosen, "r", encoding="utf-8") as f:
                 chunks = split_into_30min_chunks(f.read())
-            part_idx = int(forced_part) if forced_part.isdigit() and int(forced_part) >= 1 else 1
+            part_idx = min(int(forced_part), len(chunks)) if forced_part.isdigit() and int(forced_part) >= 1 else 1
             if not forced_part:
                 for i in range(1, len(chunks) + 1):
                     if f"{fname}#part_{i}" not in done:
@@ -204,13 +198,11 @@ def clean_script_for_tts(raw_text: str) -> str:
     text = re.sub(r"^(Narrator|Kaelen|Lyra|System|Lin Chen|Lin Feng)\s*:\s*", "", text, flags=re.MULTILINE | re.IGNORECASE)
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     text = " ".join(lines)
-    # हल्के pause के लिए punctuation normalize
     text = re.sub(r"।+", "। ... ", text)
     text = re.sub(r"[.!?]+", lambda m: f"{m.group(0)} ... ", text)
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
-# ================= Gemini Translation & Metadata =================
 def call_gemini_json(prompt: str):
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
@@ -219,10 +211,7 @@ def call_gemini_json(prompt: str):
     base = "https://generativelanguage.googleapis.com/v1beta/models"
     for model in models:
         url = f"{base}/{model}:generateContent?key={api_key}"
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.35},
-        }
+        payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.35}}
         for attempt in range(3):
             try:
                 r = requests.post(url, json=payload, timeout=120)
@@ -271,15 +260,13 @@ def generate_metadata_and_translation(base_title: str, input_script: str):
     )
     data = call_gemini_json(prompt)
     if data:
-        hi_raw = data.get("hindi_script") or input_script
-        en_raw = data.get("english_script") or ""
         return {
             "hindi_title": (data.get("hindi_title") or f"{base_title} | हिंदी ऑडियो स्टोरी").strip(),
             "hindi_summary": (data.get("hindi_summary") or f"{base_title} — हिंदी ऑडियो स्टोरी।").strip(),
-            "hindi_script": clean_script_for_tts(hi_raw),
+            "hindi_script": clean_script_for_tts(data.get("hindi_script") or input_script),
             "english_title": (data.get("english_title") or f"{base_title} | English Audio Story").strip(),
             "english_summary": (data.get("english_summary") or f"{base_title} — English audio story.").strip(),
-            "english_script": clean_script_for_tts(en_raw),
+            "english_script": clean_script_for_tts(data.get("english_script") or ""),
         }
     return {
         "hindi_title": f"{base_title} | हिंदी ऑडियो स्टोरी",
@@ -291,7 +278,6 @@ def generate_metadata_and_translation(base_title: str, input_script: str):
     }
 
 
-# ================= TTS & Subtitles =================
 def _fmt_srt_time(ticks_100ns: int) -> str:
     ms = int(ticks_100ns / 10_000)
     hrs, rem = divmod(ms, 3_600_000)
@@ -444,7 +430,6 @@ async def generate_tts_with_srt(text: str, voice: str, out_mp3: str, out_srt: st
             os.remove(list_txt)
 
 
-# ================= Visuals & FFmpeg =================
 def _draw_cta_badges(draw, w: int, h: int, y_top: int):
     from PIL import ImageFont
     try:
@@ -507,19 +492,35 @@ def create_card_with_logo(title_text: str, sub_text: str, out_path: str, size=(1
     return out_path
 
 
-def create_story_bg_image(label_text: str, out_path: str, size=(1920, 1080)):
+def create_audio_player_card(label_text: str, out_path: str, size=(1920, 1080)):
+    """शांत dark audio-only-feel कार्ड (बिना भारी बॉर्डर या फ़्लैश के)।"""
     from PIL import Image, ImageDraw, ImageFont
     w, h = size
-    img = Image.new("RGB", (w, h), (22, 8, 12))
+    img = Image.new("RGB", (w, h), (9, 13, 22))
     draw = ImageDraw.Draw(img)
-    for y in range(h):
-        draw.line([(0, y), (w, y)], fill=(int(20 + y / h * 55), int(6 + y / h * 14), int(14 + y / h * 28)))
-    draw.rectangle([(45, 45), (w - 45, h - 45)], outline=(245, 158, 11), width=4)
+
+    logo_file = next((c for c in (CHANNEL_LOGO_PATH, "channel_logo.jpg", "logo.png", "logo.jpg") if os.path.exists(c)), None)
+    if logo_file:
+        try:
+            logo_size = int(h * 0.22)
+            logo = Image.open(logo_file).convert("RGBA").resize((logo_size, logo_size))
+            mask = Image.new("L", (logo_size, logo_size), 0)
+            ImageDraw.Draw(mask).ellipse((0, 0, logo_size, logo_size), fill=255)
+            lx, ly = (w - logo_size) // 2, int(h * 0.18)
+            img.paste(logo, (lx, ly), mask)
+            draw.ellipse((lx - 3, ly - 3, lx + logo_size + 3, ly + logo_size + 3), outline=(71, 85, 105), width=3)
+        except Exception as e:
+            print("Audio card logo warning:", e)
+
     try:
-        font_ep = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 40)
-        draw.text((w // 2, 92), label_text[:65], fill=(251, 191, 36), font=font_ep, anchor="mm")
+        font_brand = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 44)
+        font_ep = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 30)
     except Exception:
-        pass
+        font_brand = ImageFont.load_default()
+        font_ep = ImageFont.load_default()
+
+    draw.text((w // 2, int(h * 0.47)), "APEX AUDIO", fill=(226, 232, 240), font=font_brand, anchor="mm")
+    draw.text((w // 2, int(h * 0.54)), label_text[:70], fill=(148, 163, 184), font=font_ep, anchor="mm")
     img.save(out_path)
     return out_path
 
@@ -536,12 +537,11 @@ def _find_subtitle_font_name() -> str:
 
 
 def make_segment_video(image_path: str, audio_path: str, out_mp4: str, srt_path: str = None, add_bgm: bool = False):
-    base_vf = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=#0b1220"
+    base_vf = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=#090d16"
     vf_filter = base_vf
     if srt_path and os.path.exists(srt_path) and os.path.getsize(srt_path) > 0:
         escaped_srt = os.path.abspath(srt_path).replace("\\", "/").replace(":", "\\:")
         font_name = _find_subtitle_font_name()
-        # BorderStyle=1 + Outline + Shadow (कोई भारी काला बॉक्स नहीं)
         style = (
             f"FontName={font_name},FontSize=42,Bold=1,"
             "PrimaryColour=&H00F8FAFC,OutlineColour=&H00090D16,BorderStyle=1,"
@@ -568,7 +568,6 @@ def make_segment_video(image_path: str, audio_path: str, out_mp4: str, srt_path:
         run_cmd(cmd)
     except RuntimeError:
         if vf_filter != base_vf:
-            print("Subtitle filter fallback: rendering clean video without burn-in.")
             fallback_cmd = [
                 "ffmpeg", "-y", "-loop", "1", "-i", image_path, "-i", audio_path,
                 "-map", "0:v", "-map", "1:a", "-vf", base_vf,
@@ -610,7 +609,7 @@ async def build_full_video(prefix: str, voice: str, intro_text: str, story_text:
     intro_mp3, story_mp3, story_srt, outro_mp3 = f"{prefix}_intro.mp3", f"{prefix}_story.mp3", f"{prefix}_story.srt", f"{prefix}_outro.mp3"
     intro_img, outro_img = f"{prefix}_intro_card.png", f"{prefix}_outro_card.png"
     story_bg = f"{prefix}_story_bg.png"
-    story_img = POSTER_PATH if os.path.exists(POSTER_PATH) else create_story_bg_image(label_text, story_bg)
+    story_img = POSTER_PATH if os.path.exists(POSTER_PATH) else create_audio_player_card(label_text, story_bg)
 
     create_card_with_logo("APEX AUDIO", label_text, intro_img, show_badges=True)
     create_card_with_logo("APEX AUDIO", "LIKE • SUBSCRIBE • COMMENT", outro_img, show_badges=True)
@@ -635,7 +634,6 @@ async def build_full_video(prefix: str, voice: str, intro_text: str, story_text:
             os.remove(tmp)
 
 
-# ================= YouTube Upload =================
 def upload_to_channel(token_env_name, video_path, title, description, tags, lang="hi", thumbnail_path=None):
     token_str = os.environ.get(token_env_name, "").strip()
     if not token_str:
