@@ -22,40 +22,37 @@ USED_TOPICS_FILE = "used_topics.json"
 HINDI_VOICE = "hi-IN-MadhurNeural"
 ENGLISH_VOICE = "en-US-ChristopherNeural"
 
-# आवाज़ को आराम से और धीमे सुनने के लिए rate="-14%"
 VOICE_RATE = "-14%"
 VOICE_PITCH = "-3Hz"
 
 UPLOAD_PRIVACY = "private"              # टेस्ट के बाद "public" कर दें
 TOKEN_ENV_NAME = "TOKEN_JSON"           # Apex Audio चैनल का टोकन
 
-# ---------- भाषा के अनुसार साफ़ Intro और Outro ----------
+# ---------- साफ़ और सीधा Intro और Outro (बिना "नमस्कार") ----------
 HINDI_INTRO = (
-    "नमस्कार दोस्तों, Apex Audio में आपका स्वागत है। ... "
-    "यह कहानी हमारे पर्सनल AI की मदद से बनाई गई एक ओरिजिनल स्टोरी है, इसलिए कृपया इसे कॉपी या री-अपलोड न करें। ... "
-    "अगर कहानी पसंद आए तो Like और Subscribe करें, और कुछ बदलाव या नया आइडिया चाहिए तो Comment में ज़रूर बताएँ। ... "
+    "Apex Audio में आपका स्वागत है। ... "
+    "अगर कहानी पसंद आए तो Like और Subscribe करें। ... "
+    "कुछ improvement चाहिए तो comment में बताओ। ... "
     "चलिए, कहानी शुरू करते हैं!"
 )
 
 HINDI_OUTRO = (
-    "तो दोस्तों, आज का यह एपिसोड यहीं समाप्त होता है। ... "
+    "यह एपिसोड यहीं समाप्त होता है। ... "
     "आगे क्या होगा, यह जानने के लिए Apex Audio को Subscribe करके बेल आइकन दबा दें। ... "
-    "वीडियो को Like करें और Comment में अपनी राय लिखें कि अगला पार्ट आपको कैसा चाहिए। ... "
-    "मिलते हैं अगले एपिसोड में!"
+    "वीडियो को Like करें और comment में बताओ कि अगर कुछ improvement चाहिए।"
 )
 
 ENGLISH_INTRO = (
     "Welcome to Apex Audio. ... "
-    "This is an original story created with our personal AI, so please do not copy or re-upload it. ... "
-    "If you enjoy it, hit like and subscribe, and let us know in the comments if you would like any changes or new ideas. ... "
-    "Now, let's begin the story!"
+    "If you enjoy the story, hit Like and Subscribe. ... "
+    "If you want any improvement, tell us in the comments. ... "
+    "Let's begin the story!"
 )
 
 ENGLISH_OUTRO = (
     "That wraps up this episode on Apex Audio. ... "
-    "Subscribe and turn on the bell icon so you do not miss what happens next. ... "
-    "Like this video and share your thoughts in the comments on how you want the next part to unfold. ... "
-    "See you in the next episode!"
+    "Subscribe and turn on the bell icon so you don't miss what happens next. ... "
+    "Like this video and tell us in the comments if you want any improvements."
 )
 
 
@@ -199,7 +196,6 @@ def generate_metadata_and_translation(base_title: str, input_script: str):
             "english_script": en_s,
         }
 
-    # अगर Gemini उपलब्ध न हो तो भी वीडियो रुकेगा नहीं — सीधे आपकी दी हुई कहानी से बनेगा
     return {
         "hindi_title": f"{base_title} | हिंदी ऑडियो स्टोरी",
         "hindi_summary": f"{base_title} — दमदार हिंदी ऑडियो स्टोरी। आगे क्या होता है, पूरा सुनें।",
@@ -255,6 +251,7 @@ async def generate_tts_with_srt(text: str, voice: str, out_mp3: str, out_srt: st
 
 
 def create_card_with_logo(title_text: str, sub_text: str, out_path: str, size=(1920, 1080)):
+    """इंट्रो, आउट्रो और थंबनेल के लिए चैनल के लोगो वाला कार्ड।"""
     from PIL import Image, ImageDraw, ImageFont
     w, h = size
     img = Image.new("RGB", (w, h), (11, 18, 32))
@@ -303,6 +300,33 @@ def create_card_with_logo(title_text: str, sub_text: str, out_path: str, size=(1
 
     draw.text((w // 2, text_center_y), title_text, fill=(56, 189, 248), font=font_brand, anchor="mm")
     draw.text((w // 2, text_center_y + int(h * 0.11)), sub_text[:55], fill=(241, 245, 249), font=font_sub, anchor="mm")
+    img.save(out_path)
+    return out_path
+
+
+def create_story_bg_image(label_text: str, out_path: str, size=(1920, 1080)):
+    """कहानी के लिए इंट्रो से बिल्कुल अलग डार्क-क्रिमसन कल्टीवेशन बैकग्राउंड।"""
+    from PIL import Image, ImageDraw, ImageFont
+    w, h = size
+    img = Image.new("RGB", (w, h), (22, 8, 12))
+    draw = ImageDraw.Draw(img)
+
+    # गहरा लाल/सुनहरा कल्टीवेशन ग्रेडिएंट (इंट्रो के नीले रंग से बिल्कुल अलग)
+    for y in range(h):
+        r = int(20 + (y / h) * 55)
+        g = int(6 + (y / h) * 14)
+        b = int(14 + (y / h) * 28)
+        draw.line([(0, y), (w, y)], fill=(r, g, b))
+
+    # हल्का गोल्डन बॉर्डर
+    draw.rectangle([(45, 45), (w - 45, h - 45)], outline=(245, 158, 11), width=4)
+
+    try:
+        font_ep = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 44)
+        draw.text((w // 2, 110), label_text[:60], fill=(251, 191, 36), font=font_ep, anchor="mm")
+    except Exception:
+        pass
+
     img.save(out_path)
     return out_path
 
@@ -380,7 +404,8 @@ async def build_full_video(prefix: str, voice: str, intro_text: str, story_text:
 
     intro_img = f"{prefix}_intro_card.png"
     outro_img = f"{prefix}_outro_card.png"
-    story_img = POSTER_PATH if os.path.exists(POSTER_PATH) else create_card_with_logo("APEX AUDIO", label_text, f"{prefix}_story_fallback.png")
+    # कहानी के लिए अलग फोटो (poster.jpg हो तो वो, वरना अलग डार्क-क्रिमसन बैकग्राउंड)
+    story_img = POSTER_PATH if os.path.exists(POSTER_PATH) else create_story_bg_image(label_text, f"{prefix}_story_bg.png")
 
     create_card_with_logo("APEX AUDIO", label_text, intro_img)
     create_card_with_logo("APEX AUDIO", "LIKE • SUBSCRIBE • COMMENT", outro_img)
@@ -489,8 +514,7 @@ def main():
         hi_desc = (
             f"Welcome to Apex Audio! 🎧🔥\n\n"
             f"📖 इस एपिसोड में क्या हुआ:\n{meta['hindi_summary']}\n\n"
-            "⚠️ Note: यह एक ओरिजिनल पर्सनल AI-असिस्टेड ऑडियो स्टोरी है। कृपया इसे कॉपी या री-अपलोड न करें।\n"
-            "आगे के एपिसोड सुनने के लिए चैनल को Subscribe करें और कमेंट में बताएँ आपको कहानी में कोई बदलाव या नया आइडिया चाहिए!\n\n"
+            "आगे के एपिसोड सुनने के लिए चैनल को Subscribe करें और कुछ improvement चाहिए तो comment में बताओ!\n\n"
             "#ApexAudio #HindiAudioStory #SystemStory #CultivationStory #ManhuaHindi"
         )
         hi_tags = ["apex audio", "hindi audio story", "system story", "cultivation story", "manhua hindi"]
@@ -512,8 +536,7 @@ def main():
         en_desc = (
             f"Welcome to Apex Audio! 🎧🔥\n\n"
             f"📖 What happens in this episode:\n{meta['english_summary']}\n\n"
-            "⚠️ Note: This is an original story created with our personal AI. Please do not copy or re-upload.\n"
-            "Subscribe to Apex Audio and comment below if you'd like any changes or new ideas for future episodes!\n\n"
+            "Subscribe to Apex Audio and tell us in the comments if you want any improvements!\n\n"
             "#ApexAudio #EnglishAudioStory #SystemStory #CultivationStory #Manhua"
         )
         en_tags = ["apex audio", "english audio story", "system story", "cultivation story", "manhua"]
