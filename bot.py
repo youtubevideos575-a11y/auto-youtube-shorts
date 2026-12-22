@@ -26,7 +26,11 @@ VOICE_RATE = "-4%"
 VOICE_PITCH = "-4Hz"
 BGM_VOLUME = 0.12
 
-TARGET_EPISODE_CHARS = int(os.environ.get("TARGET_EPISODE_CHARS", "24000"))
+# 1,20,000 characters default taaki lamba episode part mein na kate
+TARGET_EPISODE_CHARS = int(os.environ.get("TARGET_EPISODE_CHARS", "120000"))
+
+# Har jagah maximum 1-2 retry (zyada loop nahi)
+MAX_STAGE_RETRIES = 2
 
 UPLOAD_PRIVACY = "private"
 TOKEN_ENV_NAME = "TOKEN_JSON"
@@ -49,19 +53,37 @@ ENGLISH_OUTRO = (
 )
 
 
-def run_cmd(cmd, timeout=3600):
-    res = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-    )
-    if res.returncode != 0:
-        raise RuntimeError(f"CMD failed ({res.returncode}): {' '.join(cmd[:4])}...\n{res.stderr[-1500:]}")
-    return res.stdout
+def retry_stage(stage_name: str, fn, retries: int = MAX_STAGE_RETRIES, delay_sec: float = 5.0):
+    last_err = None
+    for attempt in range(retries + 1):
+        try:
+            return fn()
+        except Exception as e:
+            last_err = e
+            if attempt < retries:
+                print(f"[{stage_name}] restart/retry {attempt + 1}/{retries} after error: {e}")
+                time.sleep(delay_sec * (attempt + 1))
+            else:
+                break
+    raise RuntimeError(f"[{stage_name}] failed after {retries} retries: {last_err}")
+
+
+def run_cmd(cmd, timeout=7200, retries: int = 1):
+    def _once():
+        res = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"CMD failed ({res.returncode}): {' '.join(cmd[:4])}...\n{res.stderr[-1500:]}")
+        return res.stdout
+
+    return retry_stage("ffmpeg/cmd", _once, retries=retries, delay_sec=4.0)
 
 
 def get_media_duration(path: str) -> float:
@@ -72,7 +94,7 @@ def get_media_duration(path: str) -> float:
         "-show_entries", "format=duration",
         "-of", "default=noprint_wrappers=1:nokey=1",
         path,
-    ])
+    ], retries=1)
     try:
         return max(0.0, float(out.strip()))
     except Exception:
@@ -101,23 +123,40 @@ def save_history(history_list):
         print("History save warning:", e)
 
 
+def _load_ckpt(path: str) -> dict:
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {"done": []}
+
+
+def _save_ckpt(path: str, state: dict):
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print("Checkpoint save warning:", e)
+
+
 def download_from_gdrive(url: str) -> tuple:
     m = re.search(r"/d/([a-zA-Z0-9_-]+)", url) or re.search(r"id=([a-zA-Z0-9_-]+)", url)
     if not m:
         raise ValueError("Google Drive लिंक सही नहीं है।")
     file_id = m.group(1)
     dl_url = f"https://drive.google.com/uc?export=download&id={file_id}"
-    for attempt in range(3):
-        try:
-            r = requests.get(dl_url, timeout=90)
-            r.raise_for_status()
-            txt = r.content.decode("utf-8", errors="ignore").strip()
-            if txt:
-                return txt, f"gdrive_{file_id}.txt"
-        except Exception as e:
-            print(f"GDrive download retry {attempt + 1}/3: {e}")
-            time.sleep(3 * (attempt + 1))
-    raise RuntimeError("Google Drive से कहानी डाउनलोड नहीं हो सकी।")
+
+    def _fetch():
+        r = requests.get(dl_url, timeout=90)
+        r.raise_for_status()
+        txt = r.content.decode("utf-8", errors="ignore").strip()
+        if not txt:
+            raise RuntimeError("Empty Google Drive file")
+        return txt, f"gdrive_{file_id}.txt"
+
+    return retry_stage("gdrive_download", _fetch, retries=MAX_STAGE_RETRIES, delay_sec=4.0)
 
 
 def split_into_30min_chunks(text: str, max_chars: int = TARGET_EPISODE_CHARS) -> list:
@@ -212,7 +251,7 @@ def call_gemini_json(prompt: str):
     for model in models:
         url = f"{base}/{model}:generateContent?key={api_key}"
         payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.35}}
-        for attempt in range(3):
+        for attempt in range(MAX_STAGE_RETRIES + 1):
             try:
                 r = requests.post(url, json=payload, timeout=120)
                 if r.status_code in (429, 500, 502, 503, 504):
@@ -232,8 +271,8 @@ def call_gemini_json(prompt: str):
                     cleaned = m.group(0)
                 return json.loads(cleaned, strict=False)
             except Exception as e:
-                print(f"Gemini {model} attempt {attempt + 1} error: {e}")
-                time.sleep(2)
+                print(f"Gemini {model} retry {attempt + 1}/{MAX_STAGE_RETRIES}: {e}")
+                time.sleep(3)
     return None
 
 
@@ -246,27 +285,26 @@ def _has_latin_words(text: str) -> bool:
 
 
 def generate_metadata_and_translation(base_title: str, input_script: str):
+    sample_for_meta = input_script[:12000]
     prompt = (
         "You are an expert bilingual YouTube script editor for 'Apex Audio'.\n"
         f"Base Episode Label: {base_title}\n"
-        "Return ONLY valid JSON with these 6 exact keys:\n"
+        "Return ONLY valid JSON with these 4 exact keys:\n"
         '- "hindi_title": catchy title in Hindi (Devanagari), max 60 chars, no Apex Audio\n'
         '- "hindi_summary": 2-3 crisp Hindi lines summarizing the episode\n'
-        '- "hindi_script": FULL faithful Hindi (Devanagari) narration ready for TTS\n'
         '- "english_title": catchy title in English, max 60 chars, no Apex Audio\n'
-        '- "english_summary": 2-3 crisp English lines summarizing the episode\n'
-        '- "english_script": FULL faithful natural English narration ready for TTS\n\n'
-        f"STORY:\n{input_script}"
+        '- "english_summary": 2-3 crisp English lines summarizing the episode\n\n'
+        f"STORY EXCERPT:\n{sample_for_meta}"
     )
     data = call_gemini_json(prompt)
     if data:
         return {
             "hindi_title": (data.get("hindi_title") or f"{base_title} | हिंदी ऑडियो स्टोरी").strip(),
             "hindi_summary": (data.get("hindi_summary") or f"{base_title} — हिंदी ऑडियो स्टोरी।").strip(),
-            "hindi_script": clean_script_for_tts(data.get("hindi_script") or input_script),
+            "hindi_script": input_script,
             "english_title": (data.get("english_title") or f"{base_title} | English Audio Story").strip(),
             "english_summary": (data.get("english_summary") or f"{base_title} — English audio story.").strip(),
-            "english_script": clean_script_for_tts(data.get("english_script") or ""),
+            "english_script": "" if _has_devanagari(input_script) else input_script,
         }
     return {
         "hindi_title": f"{base_title} | हिंदी ऑडियो स्टोरी",
@@ -347,7 +385,7 @@ async def _tts_chunk(text: str, voice: str, out_mp3: str, words_out: list = None
 
     last_err = None
     for v in fallback_voices:
-        for attempt in range(3):
+        for attempt in range(MAX_STAGE_RETRIES + 1):
             try:
                 communicate = edge_tts.Communicate(payload_text, v, rate=VOICE_RATE, pitch=VOICE_PITCH)
                 local_words = []
@@ -363,8 +401,8 @@ async def _tts_chunk(text: str, voice: str, out_mp3: str, words_out: list = None
                     return
             except Exception as e:
                 last_err = e
-                print(f"TTS ({v}) attempt {attempt + 1}/3 failed: {e}")
-                await asyncio.sleep(5 * (attempt + 1))
+                print(f"TTS ({v}) restart {attempt + 1}/{MAX_STAGE_RETRIES}: {e}")
+                await asyncio.sleep(4 * (attempt + 1))
 
     raise RuntimeError(f"TTS failed after retries: {out_mp3} ({last_err})")
 
@@ -404,18 +442,19 @@ async def generate_tts_with_srt(text: str, voice: str, out_mp3: str, out_srt: st
         for i, ch in enumerate(chunks):
             p_mp3 = f"{out_mp3}.part_{i}.mp3"
             p_words = [] if out_srt else None
-            await _tts_chunk(ch, voice, p_mp3, p_words)
+            if not (os.path.exists(p_mp3) and get_media_duration(p_mp3) > 0.2):
+                await _tts_chunk(ch, voice, p_mp3, p_words)
             part_files.append(p_mp3)
             if out_srt and p_words:
                 for st, dur, tok in p_words:
                     all_words.append((st + offset_ticks, dur, tok))
             offset_ticks += int(get_media_duration(p_mp3) * 10_000_000)
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(1.2)
 
         with open(list_txt, "w", encoding="utf-8") as f:
             for p in part_files:
                 f.write(f"file '{os.path.abspath(p)}'\n")
-        run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_txt, "-c", "copy", out_mp3])
+        run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_txt, "-c", "copy", out_mp3], retries=1)
 
         if out_srt:
             if all_words:
@@ -493,7 +532,6 @@ def create_card_with_logo(title_text: str, sub_text: str, out_path: str, size=(1
 
 
 def create_audio_player_card(label_text: str, out_path: str, size=(1920, 1080)):
-    """शांत dark audio-only-feel कार्ड (बिना भारी बॉर्डर या फ़्लैश के)।"""
     from PIL import Image, ImageDraw, ImageFont
     w, h = size
     img = Image.new("RGB", (w, h), (9, 13, 22))
@@ -565,7 +603,7 @@ def make_segment_video(image_path: str, audio_path: str, out_mp4: str, srt_path:
         "-shortest", "-movflags", "+faststart", out_mp4,
     ]
     try:
-        run_cmd(cmd)
+        run_cmd(cmd, retries=1)
     except RuntimeError:
         if vf_filter != base_vf:
             fallback_cmd = [
@@ -575,7 +613,7 @@ def make_segment_video(image_path: str, audio_path: str, out_mp4: str, srt_path:
                 "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
                 "-shortest", "-movflags", "+faststart", out_mp4,
             ]
-            run_cmd(fallback_cmd)
+            run_cmd(fallback_cmd, retries=1)
         else:
             raise
 
@@ -586,7 +624,7 @@ def concat_videos(video_list: list, out_mp4: str):
         for v in video_list:
             f.write(f"file '{os.path.abspath(v)}'\n")
     try:
-        run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_file, "-c", "copy", "-movflags", "+faststart", out_mp4])
+        run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_file, "-c", "copy", "-movflags", "+faststart", out_mp4], retries=1)
     except RuntimeError:
         inputs = []
         for v in video_list:
@@ -599,13 +637,22 @@ def concat_videos(video_list: list, out_mp4: str):
             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out_mp4,
         ]
-        run_cmd(cmd)
+        run_cmd(cmd, retries=1)
     finally:
         if os.path.exists(list_file):
             os.remove(list_file)
 
 
 async def build_full_video(prefix: str, voice: str, intro_text: str, story_text: str, outro_text: str, label_text: str, out_video: str):
+    ckpt_path = f"checkpoint_{prefix}.json"
+    ckpt = _load_ckpt(ckpt_path)
+    done_steps = set(ckpt.get("done") or [])
+
+    def mark_done(step_name: str):
+        done_steps.add(step_name)
+        ckpt["done"] = sorted(done_steps)
+        _save_ckpt(ckpt_path, ckpt)
+
     intro_mp3, story_mp3, story_srt, outro_mp3 = f"{prefix}_intro.mp3", f"{prefix}_story.mp3", f"{prefix}_story.srt", f"{prefix}_outro.mp3"
     intro_img, outro_img = f"{prefix}_intro_card.png", f"{prefix}_outro_card.png"
     story_bg = f"{prefix}_story_bg.png"
@@ -614,22 +661,38 @@ async def build_full_video(prefix: str, voice: str, intro_text: str, story_text:
     create_card_with_logo("APEX AUDIO", label_text, intro_img, show_badges=True)
     create_card_with_logo("APEX AUDIO", "LIKE • SUBSCRIBE • COMMENT", outro_img, show_badges=True)
 
-    await generate_tts_with_srt(intro_text, voice, intro_mp3)
-    await asyncio.sleep(3)
-    await generate_tts_with_srt(story_text, voice, story_mp3, out_srt=story_srt)
-    await asyncio.sleep(3)
-    await generate_tts_with_srt(outro_text, voice, outro_mp3)
+    if not ("intro_tts" in done_steps and get_media_duration(intro_mp3) > 0.2):
+        await generate_tts_with_srt(intro_text, voice, intro_mp3)
+        mark_done("intro_tts")
+    await asyncio.sleep(2)
+
+    if not ("story_tts" in done_steps and get_media_duration(story_mp3) > 0.2):
+        await generate_tts_with_srt(story_text, voice, story_mp3, out_srt=story_srt)
+        mark_done("story_tts")
+    await asyncio.sleep(2)
+
+    if not ("outro_tts" in done_steps and get_media_duration(outro_mp3) > 0.2):
+        await generate_tts_with_srt(outro_text, voice, outro_mp3)
+        mark_done("outro_tts")
 
     intro_mp4, story_mp4, outro_mp4 = f"{prefix}_intro.mp4", f"{prefix}_story.mp4", f"{prefix}_outro.mp4"
-    make_segment_video(intro_img, intro_mp3, intro_mp4, add_bgm=False)
-    make_segment_video(story_img, story_mp3, story_mp4, srt_path=story_srt, add_bgm=True)
-    make_segment_video(outro_img, outro_mp3, outro_mp4, add_bgm=False)
+    if not ("intro_mp4" in done_steps and get_media_duration(intro_mp4) > 0.2):
+        make_segment_video(intro_img, intro_mp3, intro_mp4, add_bgm=False)
+        mark_done("intro_mp4")
+    if not ("story_mp4" in done_steps and get_media_duration(story_mp4) > 0.2):
+        make_segment_video(story_img, story_mp3, story_mp4, srt_path=story_srt, add_bgm=True)
+        mark_done("story_mp4")
+    if not ("outro_mp4" in done_steps and get_media_duration(outro_mp4) > 0.2):
+        make_segment_video(outro_img, outro_mp3, outro_mp4, add_bgm=False)
+        mark_done("outro_mp4")
 
-    concat_videos([intro_mp4, story_mp4, outro_mp4], out_video)
-    if get_media_duration(out_video) <= 0.5:
-        raise RuntimeError(f"Final video invalid/empty: {out_video}")
+    if not ("concat" in done_steps and get_media_duration(out_video) > 0.5):
+        concat_videos([intro_mp4, story_mp4, outro_mp4], out_video)
+        if get_media_duration(out_video) <= 0.5:
+            raise RuntimeError(f"Final video invalid/empty: {out_video}")
+        mark_done("concat")
 
-    for tmp in (intro_mp3, story_mp3, story_srt, outro_mp3, intro_img, outro_img, story_bg, intro_mp4, story_mp4, outro_mp4):
+    for tmp in (intro_mp3, story_mp3, story_srt, outro_mp3, intro_img, outro_img, story_bg, intro_mp4, story_mp4, outro_mp4, ckpt_path):
         if os.path.exists(tmp) and tmp != POSTER_PATH:
             os.remove(tmp)
 
@@ -665,15 +728,20 @@ def upload_to_channel(token_env_name, video_path, title, description, tags, lang
                 retries = 0
         except Exception as e:
             retries += 1
-            if retries > 6:
-                raise RuntimeError(f"Upload failed after retries: {e}")
-            print(f"Upload hiccup ({e}), retrying in 10s...")
-            time.sleep(10)
+            if retries > MAX_STAGE_RETRIES:
+                raise RuntimeError(f"Upload failed after {MAX_STAGE_RETRIES} retries: {e}")
+            print(f"Upload hiccup ({e}), restarting chunk {retries}/{MAX_STAGE_RETRIES}...")
+            time.sleep(8)
 
     vid_id = response.get("id")
     if vid_id and thumbnail_path and os.path.exists(thumbnail_path):
         try:
-            youtube.thumbnails().set(videoId=vid_id, media_body=MediaFileUpload(thumbnail_path, mimetype="image/png")).execute()
+            retry_stage(
+                "thumbnail_upload",
+                lambda: youtube.thumbnails().set(videoId=vid_id, media_body=MediaFileUpload(thumbnail_path, mimetype="image/png")).execute(),
+                retries=1,
+                delay_sec=4.0,
+            )
         except Exception as e:
             print("Thumbnail upload warning:", e)
     return vid_id
