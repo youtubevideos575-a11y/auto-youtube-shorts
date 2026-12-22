@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 import time
-from datetime import datetime
+import requests
 import edge_tts
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
@@ -14,13 +14,45 @@ from googleapiclient.http import MediaFileUpload
 
 # ---------- Apex Audio सेटिंग्स ----------
 STORIES_DIR = "stories"
-POSTER_PATH = "poster.jpg"          # अगर आप पोस्टर अपलोड करें तो यही नाम रखें
+POSTER_PATH = "poster.jpg"
 USED_TOPICS_FILE = "used_topics.json"
-OUTPUT_AUDIO = "output_audio.mp3"
-OUTPUT_VIDEO = "output_video.mp4"
-VOICE = "hi-IN-MadhurNeural"        # हिंदी भारी पुरुष आवाज़ (महिला के लिए: hi-IN-SwaraNeural)
-UPLOAD_PRIVACY = "private"          # टेस्ट के लिए private, लाइव के लिए "public" कर दें
-TOKEN_ENV_NAME = "TOKEN_JSON"       # यही सीक्रेट आपके Apex Audio चैनल से जुड़ा है
+
+HINDI_VOICE = "hi-IN-MadhurNeural"
+ENGLISH_VOICE = "en-US-ChristopherNeural"
+
+UPLOAD_PRIVACY = "private"          # टेस्ट के बाद "public" कर दें
+TOKEN_ENV_NAME = "TOKEN_JSON"       # Apex Audio चैनल का टोकन
+
+PAUSE_SECONDS = 0.8                 # Intro, Story और Outro के बीच का pause
+
+# ---------- भाषा के अनुसार अलग Intro और Outro ----------
+HINDI_INTRO = (
+    "नमस्कार दोस्तों, Apex Audio में आपका स्वागत है। "
+    "यह कहानी हमारे पर्सनल AI की मदद से बनाई गई एक ओरिजिनल स्टोरी है, इसलिए कृपया इसे कॉपी या री-अपलोड न करें। "
+    "अगर कहानी पसंद आए तो लाइक और सब्सक्राइब करें, और कुछ बदलाव या नया आइडिया चाहिए तो कमेंट में ज़रूर बताएँ। "
+    "चलिए, कहानी शुरू करते हैं!"
+)
+
+HINDI_OUTRO = (
+    "तो दोस्तों, आज का यह एपिसोड यहीं ख़त्म होता है। "
+    "आगे क्या होगा, यह जानने के लिए Apex Audio को सब्सक्राइब करके बेल आइकन दबा दें। "
+    "वीडियो को लाइक करें और कमेंट में अपनी राय लिखें कि अगला पार्ट आपको कैसा चाहिए। "
+    "मिलते हैं अगले एपिसोड में!"
+)
+
+ENGLISH_INTRO = (
+    "Welcome to Apex Audio. "
+    "This is an original story created with our personal AI, so please do not copy or re-upload it. "
+    "If you enjoy it, hit like and subscribe, and let us know in the comments if you would like any changes or new ideas. "
+    "Now, let's begin the story!"
+)
+
+ENGLISH_OUTRO = (
+    "That wraps up this episode on Apex Audio. "
+    "Subscribe and turn on the bell icon so you do not miss what happens next. "
+    "Like this video and share your thoughts in the comments on how you want the next part to unfold. "
+    "See you in the next episode!"
+)
 
 
 def load_history():
@@ -45,25 +77,50 @@ def save_history(history_list):
         print("History save warning:", e)
 
 
-def get_next_story(used_list):
-    """stories/ फ़ोल्डर से वह सबसे नई .txt फ़ाइल चुनता है जो अभी अपलोड नहीं हुई है।"""
-    if not os.path.isdir(STORIES_DIR):
-        raise FileNotFoundError(f"'{STORIES_DIR}' फ़ोल्डर नहीं मिला! पहले stories/ep01_part1.txt बनाएँ।")
+def download_from_gdrive(url: str) -> str:
+    m = re.search(r"/d/([a-zA-Z0-9_-]+)", url) or re.search(r"id=([a-zA-Z0-9_-]+)", url)
+    if not m:
+        raise ValueError("Google Drive लिंक सही नहीं है! Share → Anyone with the link वाला लिंक डालें।")
+    file_id = m.group(1)
+    dl_url = f"https://drive.google.com/uc?export=download&id={file_id}"
+    r = requests.get(dl_url, timeout=60)
+    r.raise_for_status()
+    return r.content.decode("utf-8", errors="ignore")
 
-    files = sorted(glob.glob(os.path.join(STORIES_DIR, "*.txt")), key=os.path.getmtime)
-    if not files:
-        raise FileNotFoundError(f"'{STORIES_DIR}' फ़ोल्डर में कोई .txt कहानी नहीं मिली!")
 
-    done = set(used_list)
-    for fpath in reversed(files):
-        fname = os.path.basename(fpath)
-        if fname not in done:
-            return fpath
-    return files[-1]
+def get_story_source(used_list):
+    input_title = os.environ.get("INPUT_TITLE", "").strip()
+    input_text = os.environ.get("INPUT_STORY_TEXT", "").strip()
+    input_gdrive = os.environ.get("INPUT_GDRIVE_URL", "").strip()
+
+    if input_text:
+        return input_title or "Episode", input_text, None
+
+    if input_gdrive:
+        print("Google Drive से कहानी डाउनलोड हो रही है...")
+        text = download_from_gdrive(input_gdrive)
+        return input_title or "Episode", text, None
+
+    if os.path.isdir(STORIES_DIR):
+        files = sorted(glob.glob(os.path.join(STORIES_DIR, "*.txt")), key=os.path.getmtime)
+        if files:
+            done = set(used_list)
+            chosen = files[-1]
+            for fpath in reversed(files):
+                if os.path.basename(fpath) not in done:
+                    chosen = fpath
+                    break
+            fname = os.path.basename(chosen)
+            base_title = os.path.splitext(fname)[0].replace("_", " ").title()
+            with open(chosen, "r", encoding="utf-8") as f:
+                return base_title, f.read(), fname
+
+    raise FileNotFoundError(
+        "कोई कहानी नहीं मिली! Run workflow बॉक्स, Google Drive लिंक या stories/*.txt में कहानी डालें।"
+    )
 
 
 def clean_script_for_tts(raw_text: str) -> str:
-    """स्क्रिप्ट से [SFX: ...] और (निर्देश) हटाकर सिर्फ़ बोलने लायक टेक्स्ट रखता है।"""
     text = re.sub(r"\[SFX:.*?\]", "", raw_text, flags=re.IGNORECASE | re.DOTALL)
     text = re.sub(r"\(.*?\)", "", text, flags=re.DOTALL)
     text = re.sub(r"[#*`_>]+", "", text)
@@ -72,13 +129,134 @@ def clean_script_for_tts(raw_text: str) -> str:
     return text
 
 
-async def generate_tts(text: str, out_path: str):
-    communicate = edge_tts.Communicate(text, VOICE, rate="+0%", pitch="-2Hz")
+def call_gemini_json(prompt: str):
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        print("GEMINI_API_KEY missing! Skipping AI metadata/translation.")
+        return None
+
+    models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.5-flash"]
+    base = "https://generativelanguage.googleapis.com/v1beta/models"
+    for model in models:
+        url = f"{base}/{model}:generateContent?key={api_key}"
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.35},
+        }
+        for attempt in range(2):
+            try:
+                r = requests.post(url, json=payload, timeout=90)
+                if r.status_code in (429, 503):
+                    time.sleep(8)
+                    continue
+                res = r.json()
+                if "candidates" not in res:
+                    break
+                raw = res["candidates"][0]["content"]["parts"][0]["text"].strip()
+                cleaned = raw.replace("```json", "").replace("```", "").strip()
+                m = re.search(r"\{.*\}", cleaned, re.DOTALL)
+                if m:
+                    cleaned = m.group(0)
+                return json.loads(cleaned, strict=False)
+            except Exception as e:
+                print(f"Gemini {model} error:", e)
+    return None
+
+
+def generate_metadata_and_translation(base_title: str, hindi_script: str):
+    prompt = (
+        "You are an expert bilingual YouTube script editor for 'Apex Audio' (Manhua/System/Cultivation audio stories).\n"
+        f"Base Episode Label: {base_title}\n"
+        "Read the Hindi audio story script below and return ONLY valid JSON with these 5 exact keys:\n"
+        '- "hindi_title": catchy YouTube title in Hindi (Devanagari) matching what happens in this story, max 70 chars\n'
+        '- "hindi_summary": 2-4 crisp Hindi lines summarizing what happens in this episode (no spoilers of the very last twist)\n'
+        '- "english_title": catchy YouTube title in English matching what happens in this story, max 70 chars\n'
+        '- "english_summary": 2-4 crisp English lines summarizing what happens in this episode\n'
+        '- "english_script": FULL faithful English translation of the entire Hindi story script below, natural dramatic voiceover style, no [SFX], no character labels, ready for TTS.\n\n'
+        f"HINDI STORY SCRIPT:\n{hindi_script}"
+    )
+
+    data = call_gemini_json(prompt)
+    if data and data.get("english_script"):
+        return {
+            "hindi_title": data.get("hindi_title", f"{base_title} | हिंदी ऑडियो स्टोरी"),
+            "hindi_summary": data.get("hindi_summary", f"{base_title} — इस एपिसोड में आगे की कहानी सुनें।"),
+            "english_title": data.get("english_title", f"{base_title} | English Audio Story"),
+            "english_summary": data.get("english_summary", f"{base_title} — Listen to the next chapter in this epic series."),
+            "english_script": clean_script_for_tts(data["english_script"]),
+        }
+
+    return {
+        "hindi_title": f"{base_title} | हिंदी ऑडियो स्टोरी | Apex Audio",
+        "hindi_summary": f"{base_title} — दमदार हिंदी ऑडियो स्टोरी। आगे क्या होता है, पूरा सुनें।",
+        "english_title": f"{base_title} | English Audio Story | Apex Audio",
+        "english_summary": f"{base_title} — Listen to the full audio story.",
+        "english_script": "",
+    }
+
+
+async def generate_tts(text: str, voice: str, out_path: str):
+    communicate = edge_tts.Communicate(text, voice, rate="+0%", pitch="-2Hz")
     await communicate.save(out_path)
 
 
+def make_silence_mp3(duration: float, out_path: str):
+    cmd = [
+        "ffmpeg", "-y",
+        "-f", "lavfi",
+        "-i", "anullsrc=r=24000:cl=mono",
+        "-t", str(duration),
+        "-c:a", "libmp3lame",
+        "-b:a", "192k",
+        out_path,
+    ]
+    subprocess.run(cmd, check=True)
+
+
+def concat_audio_parts(parts: list, out_path: str):
+    """Intro, Story और Outro को क्रम में MP3 concat से जोड़ता है।"""
+    list_file = f"{out_path}.txt"
+    with open(list_file, "w", encoding="utf-8") as f:
+        for p in parts:
+            abs_p = os.path.abspath(p).replace("'", "'\\''")
+            f.write(f"file '{abs_p}'\n")
+    try:
+        cmd = [
+            "ffmpeg", "-y",
+            "-f", "concat",
+            "-safe", "0",
+            "-i", list_file,
+            "-c:a", "libmp3lame",
+            "-b:a", "192k",
+            out_path,
+        ]
+        subprocess.run(cmd, check=True)
+    finally:
+        if os.path.exists(list_file):
+            os.remove(list_file)
+
+
+async def build_3part_audio(prefix: str, voice: str, intro_text: str, story_text: str, outro_text: str, out_audio: str):
+    intro_mp3 = f"{prefix}_intro.mp3"
+    story_mp3 = f"{prefix}_story.mp3"
+    outro_mp3 = f"{prefix}_outro.mp3"
+    pause_mp3 = f"{prefix}_pause.mp3"
+
+    await asyncio.gather(
+        generate_tts(intro_text, voice, intro_mp3),
+        generate_tts(story_text, voice, story_mp3),
+        generate_tts(outro_text, voice, outro_mp3),
+    )
+    make_silence_mp3(PAUSE_SECONDS, pause_mp3)
+
+    concat_audio_parts([intro_mp3, pause_mp3, story_mp3, pause_mp3, outro_mp3], out_audio)
+
+    for tmp in (intro_mp3, story_mp3, outro_mp3, pause_mp3):
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def build_video(poster_path: str, audio_path: str, video_path: str):
-    """अगर poster.jpg है तो उसके साथ, वरना डार्क बैकग्राउंड के साथ 16:9 वीडियो बनाता है।"""
     if os.path.exists(poster_path):
         cmd = [
             "ffmpeg", "-y",
@@ -113,7 +291,7 @@ def build_video(poster_path: str, audio_path: str, video_path: str):
     subprocess.run(cmd, check=True)
 
 
-def upload_to_channel(token_env_name, video_path, title, description, tags):
+def upload_to_channel(token_env_name, video_path, title, description, tags, lang="hi"):
     token_str = os.environ.get(token_env_name, "").strip()
     if not token_str:
         raise EnvironmentError(f"GitHub Secrets में {token_env_name} नहीं मिला!")
@@ -132,9 +310,9 @@ def upload_to_channel(token_env_name, video_path, title, description, tags):
             "title": safe_title,
             "description": safe_desc,
             "tags": tags,
-            "categoryId": "24",  # Entertainment
-            "defaultLanguage": "hi",
-            "defaultAudioLanguage": "hi",
+            "categoryId": "24",
+            "defaultLanguage": lang,
+            "defaultAudioLanguage": lang,
         },
         "status": {
             "privacyStatus": UPLOAD_PRIVACY,
@@ -148,7 +326,7 @@ def upload_to_channel(token_env_name, video_path, title, description, tags):
         try:
             status, response = request.next_chunk()
             if status:
-                print(f"Uploading... {int(status.progress() * 100)}%")
+                print(f"Uploading ({lang})... {int(status.progress() * 100)}%")
         except Exception as e:
             print(f"Upload hiccup ({e}), retrying in 10s...")
             time.sleep(10)
@@ -157,39 +335,61 @@ def upload_to_channel(token_env_name, video_path, title, description, tags):
 
 def main():
     used_topics = load_history()
-    story_file = get_next_story(used_topics)
-    story_name = os.path.basename(story_file)
-    print(f"Running Apex Audio for story: {story_file}")
+    base_title, raw_text, story_fname = get_story_source(used_topics)
+    hindi_script = clean_script_for_tts(raw_text)
+    if not hindi_script:
+        raise ValueError("कहानी खाली है!")
 
-    with open(story_file, "r", encoding="utf-8") as f:
-        raw_text = f.read()
+    print(f"Running Apex Audio 3-Part Dual-Dub for: {base_title}")
+    meta = generate_metadata_and_translation(base_title, hindi_script)
 
-    clean_text = clean_script_for_tts(raw_text)
-    if not clean_text:
-        raise ValueError("कहानी फ़ाइल खाली है!")
+    # ---------- 1. हिंदी डब वीडियो (Hindi Intro + Pause + Story + Pause + Hindi Outro) ----------
+    hi_audio = "output_hi.mp3"
+    hi_video = "output_hi.mp4"
+    print("1/4: हिंदी 3-part ऑडियो (Intro + Story + Outro) बन रहा है...")
+    asyncio.run(build_3part_audio("hi", HINDI_VOICE, HINDI_INTRO, hindi_script, HINDI_OUTRO, hi_audio))
+    print("2/4: हिंदी वीडियो (ffmpeg) बन रहा है...")
+    build_video(POSTER_PATH, hi_audio, hi_video)
 
-    print("1/3: हिंदी ऑडियो (edge-tts) बन रहा है...")
-    asyncio.run(generate_tts(clean_text, OUTPUT_AUDIO))
-
-    print("2/3: पोस्टर और ऑडियो मिलाकर वीडियो (ffmpeg) बन रहा है...")
-    build_video(POSTER_PATH, OUTPUT_AUDIO, OUTPUT_VIDEO)
-
-    base_title = os.path.splitext(story_name)[0].replace("_", " ").title()
-    yt_title = f"{base_title} | Hindi Audio Story | Apex Audio"
-    yt_desc = (
-        f"Welcome to Apex Audio!\n\n"
-        f"{base_title} — दमदार हिंदी ऑडियो स्टोरी।\n\n"
-        "आगे के एपिसोड सुनने के लिए चैनल को Subscribe करें और कमेंट में बताएँ आपको कहानी कैसी लगी!\n\n"
+    hi_title = f"{meta['hindi_title']} | Hindi | Apex Audio"
+    hi_desc = (
+        f"Welcome to Apex Audio! 🎧🔥\n\n"
+        f"📖 इस एपिसोड में क्या हुआ:\n{meta['hindi_summary']}\n\n"
+        "⚠️ Note: यह एक ओरिजिनल पर्सनल AI-असिस्टेड ऑडियो स्टोरी है। कृपया इसे कॉपी या री-अपलोड न करें।\n"
+        "आगे के एपिसोड सुनने के लिए चैनल को Subscribe करें और कमेंट में बताएँ आपको कहानी में कोई बदलाव या नया आइडिया चाहिए!\n\n"
         "#ApexAudio #HindiAudioStory #SystemStory #CultivationStory #ManhuaHindi"
     )
-    yt_tags = ["apex audio", "hindi audio story", "system story", "cultivation story", "manhua hindi"]
+    hi_tags = ["apex audio", "hindi audio story", "system story", "cultivation story", "manhua hindi"]
+    hi_id = upload_to_channel(TOKEN_ENV_NAME, hi_video, hi_title, hi_desc, hi_tags, lang="hi")
+    print("हिंदी वीडियो अपलोड सफल! Video ID:", hi_id)
 
-    print("3/3: Apex Audio चैनल पर अपलोड हो रहा है...")
-    video_id = upload_to_channel(TOKEN_ENV_NAME, OUTPUT_VIDEO, yt_title, yt_desc, yt_tags)
-    print("अपलोड सफल! Video ID:", video_id)
+    # ---------- 2. इंग्लिश डब वीडियो (English Intro + Pause + Story + Pause + English Outro) ----------
+    if meta["english_script"]:
+        en_audio = "output_en.mp3"
+        en_video = "output_en.mp4"
+        print("3/4: इंग्लिश 3-part ऑडियो (Intro + Story + Outro) बन रहा है...")
+        asyncio.run(
+            build_3part_audio("en", ENGLISH_VOICE, ENGLISH_INTRO, meta["english_script"], ENGLISH_OUTRO, en_audio)
+        )
+        print("4/4: इंग्लिश वीडियो (ffmpeg) बन रहा है...")
+        build_video(POSTER_PATH, en_audio, en_video)
 
-    if story_name not in used_topics:
-        used_topics.append(story_name)
+        en_title = f"{meta['english_title']} | English | Apex Audio"
+        en_desc = (
+            f"Welcome to Apex Audio! 🎧🔥\n\n"
+            f"📖 What happens in this episode:\n{meta['english_summary']}\n\n"
+            "⚠️ Note: This is an original story created with our personal AI. Please do not copy or re-upload.\n"
+            "Subscribe to Apex Audio and comment below if you'd like any changes or new ideas for future episodes!\n\n"
+            "#ApexAudio #EnglishAudioStory #SystemStory #CultivationStory #Manhua"
+        )
+        en_tags = ["apex audio", "english audio story", "system story", "cultivation story", "manhua"]
+        en_id = upload_to_channel(TOKEN_ENV_NAME, en_video, en_title, en_desc, en_tags, lang="en")
+        print("इंग्लिश वीडियो अपलोड सफल! Video ID:", en_id)
+    else:
+        print("English script unavailable, skipped English upload.")
+
+    if story_fname and story_fname not in used_topics:
+        used_topics.append(story_fname)
         save_history(used_topics)
 
 
