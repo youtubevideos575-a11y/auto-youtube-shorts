@@ -23,34 +23,34 @@ ENGLISH_VOICE = "en-US-ChristopherNeural"
 UPLOAD_PRIVACY = "private"          # टेस्ट के बाद "public" कर दें
 TOKEN_ENV_NAME = "TOKEN_JSON"       # Apex Audio चैनल का टोकन
 
-PAUSE_SECONDS = 0.8                 # Intro, Story और Outro के बीच का pause
+PAUSE_SECONDS = 1.0                 # Intro, Story और Outro के बीच का pause
 
 # ---------- भाषा के अनुसार अलग Intro और Outro ----------
 HINDI_INTRO = (
-    "नमस्कार दोस्तों, Apex Audio में आपका स्वागत है। "
-    "यह कहानी हमारे पर्सनल AI की मदद से बनाई गई एक ओरिजिनल स्टोरी है, इसलिए कृपया इसे कॉपी या री-अपलोड न करें। "
-    "अगर कहानी पसंद आए तो लाइक और सब्सक्राइब करें, और कुछ बदलाव या नया आइडिया चाहिए तो कमेंट में ज़रूर बताएँ। "
+    "नमस्कार दोस्तों, Apex Audio में आपका स्वागत है। ... "
+    "यह कहानी हमारे पर्सनल AI की मदद से बनाई गई एक ओरिजिनल स्टोरी है, इसलिए कृपया इसे कॉपी या री-अपलोड न करें। ... "
+    "अगर कहानी पसंद आए तो लाइक और सब्सक्राइब करें, और कुछ बदलाव या नया आइडिया चाहिए तो कमेंट में ज़रूर बताएँ। ... "
     "चलिए, कहानी शुरू करते हैं!"
 )
 
 HINDI_OUTRO = (
-    "तो दोस्तों, आज का यह एपिसोड यहीं ख़त्म होता है। "
-    "आगे क्या होगा, यह जानने के लिए Apex Audio को सब्सक्राइब करके बेल आइकन दबा दें। "
-    "वीडियो को लाइक करें और कमेंट में अपनी राय लिखें कि अगला पार्ट आपको कैसा चाहिए। "
+    "तो दोस्तों, आज का यह एपिसोड यहीं समाप्त होता है। ... "
+    "आगे क्या होगा, यह जानने के लिए Apex Audio को सब्सक्राइब करके बेल आइकन दबा दें। ... "
+    "वीडियो को लाइक करें और कमेंट में अपनी राय लिखें कि अगला पार्ट आपको कैसा चाहिए। ... "
     "मिलते हैं अगले एपिसोड में!"
 )
 
 ENGLISH_INTRO = (
-    "Welcome to Apex Audio. "
-    "This is an original story created with our personal AI, so please do not copy or re-upload it. "
-    "If you enjoy it, hit like and subscribe, and let us know in the comments if you would like any changes or new ideas. "
+    "Welcome to Apex Audio. ... "
+    "This is an original story created with our personal AI, so please do not copy or re-upload it. ... "
+    "If you enjoy it, hit like and subscribe, and let us know in the comments if you would like any changes or new ideas. ... "
     "Now, let's begin the story!"
 )
 
 ENGLISH_OUTRO = (
-    "That wraps up this episode on Apex Audio. "
-    "Subscribe and turn on the bell icon so you do not miss what happens next. "
-    "Like this video and share your thoughts in the comments on how you want the next part to unfold. "
+    "That wraps up this episode on Apex Audio. ... "
+    "Subscribe and turn on the bell icon so you do not miss what happens next. ... "
+    "Like this video and share your thoughts in the comments on how you want the next part to unfold. ... "
     "See you in the next episode!"
 )
 
@@ -125,7 +125,12 @@ def clean_script_for_tts(raw_text: str) -> str:
     text = re.sub(r"\(.*?\)", "", text, flags=re.DOTALL)
     text = re.sub(r"[#*`_>]+", "", text)
     text = re.sub(r"^(Narrator|Kaelen|Lyra|System)\s*:\s*", "", text, flags=re.MULTILINE | re.IGNORECASE)
-    text = re.sub(r"\n{2,}", "\n", text).strip()
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(lines) > 1:
+        lines[0] = lines[0].rstrip(".।") + "। ... ... "
+    text = " \n".join(lines)
+    text = text.replace("।", "। ")
+    text = re.sub(r"\s{2,}", " ", text).strip()
     return text
 
 
@@ -135,7 +140,7 @@ def call_gemini_json(prompt: str):
         print("GEMINI_API_KEY missing! Skipping AI metadata/translation.")
         return None
 
-    models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.5-flash"]
+    models = ["gemini-2.5-flash", "gemini-2.0-flash"]
     base = "https://generativelanguage.googleapis.com/v1beta/models"
     for model in models:
         url = f"{base}/{model}:generateContent?key={api_key}"
@@ -168,9 +173,9 @@ def generate_metadata_and_translation(base_title: str, hindi_script: str):
         "You are an expert bilingual YouTube script editor for 'Apex Audio' (Manhua/System/Cultivation audio stories).\n"
         f"Base Episode Label: {base_title}\n"
         "Read the Hindi audio story script below and return ONLY valid JSON with these 5 exact keys:\n"
-        '- "hindi_title": catchy YouTube title in Hindi (Devanagari) matching what happens in this story, max 70 chars\n'
+        '- "hindi_title": catchy YouTube title in Hindi (Devanagari) matching what happens in this story, max 60 chars, DO NOT include Apex Audio or Hindi\n'
         '- "hindi_summary": 2-4 crisp Hindi lines summarizing what happens in this episode (no spoilers of the very last twist)\n'
-        '- "english_title": catchy YouTube title in English matching what happens in this story, max 70 chars\n'
+        '- "english_title": catchy YouTube title in English matching what happens in this story, max 60 chars, DO NOT include Apex Audio or English\n'
         '- "english_summary": 2-4 crisp English lines summarizing what happens in this episode\n'
         '- "english_script": FULL faithful English translation of the entire Hindi story script below, natural dramatic voiceover style, no [SFX], no character labels, ready for TTS.\n\n'
         f"HINDI STORY SCRIPT:\n{hindi_script}"
@@ -179,24 +184,24 @@ def generate_metadata_and_translation(base_title: str, hindi_script: str):
     data = call_gemini_json(prompt)
     if data and data.get("english_script"):
         return {
-            "hindi_title": data.get("hindi_title", f"{base_title} | हिंदी ऑडियो स्टोरी"),
+            "hindi_title": data.get("hindi_title", f"{base_title} | हिंदी ऑडियो स्टोरी").strip(),
             "hindi_summary": data.get("hindi_summary", f"{base_title} — इस एपिसोड में आगे की कहानी सुनें।"),
-            "english_title": data.get("english_title", f"{base_title} | English Audio Story"),
+            "english_title": data.get("english_title", f"{base_title} | English Audio Story").strip(),
             "english_summary": data.get("english_summary", f"{base_title} — Listen to the next chapter in this epic series."),
             "english_script": clean_script_for_tts(data["english_script"]),
         }
 
     return {
-        "hindi_title": f"{base_title} | हिंदी ऑडियो स्टोरी | Apex Audio",
+        "hindi_title": f"{base_title} | हिंदी ऑडियो स्टोरी",
         "hindi_summary": f"{base_title} — दमदार हिंदी ऑडियो स्टोरी। आगे क्या होता है, पूरा सुनें।",
-        "english_title": f"{base_title} | English Audio Story | Apex Audio",
+        "english_title": f"{base_title} | English Audio Story",
         "english_summary": f"{base_title} — Listen to the full audio story.",
         "english_script": "",
     }
 
 
 async def generate_tts(text: str, voice: str, out_path: str):
-    communicate = edge_tts.Communicate(text, voice, rate="+0%", pitch="-2Hz")
+    communicate = edge_tts.Communicate(text, voice, rate="-6%", pitch="-3Hz")
     await communicate.save(out_path)
 
 
@@ -214,7 +219,6 @@ def make_silence_mp3(duration: float, out_path: str):
 
 
 def concat_audio_parts(parts: list, out_path: str):
-    """Intro, Story और Outro को क्रम में MP3 concat से जोड़ता है।"""
     list_file = f"{out_path}.txt"
     with open(list_file, "w", encoding="utf-8") as f:
         for p in parts:
@@ -256,12 +260,45 @@ async def build_3part_audio(prefix: str, voice: str, intro_text: str, story_text
             os.remove(tmp)
 
 
-def build_video(poster_path: str, audio_path: str, video_path: str):
-    if os.path.exists(poster_path):
+def create_fallback_poster(title_text: str, out_path: str = "auto_poster.png"):
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        w, h = 1920, 1080
+        img = Image.new("RGB", (w, h), (11, 18, 32))
+        draw = ImageDraw.Draw(img)
+
+        for y in range(h):
+            r = int(11 + (y / h) * 18)
+            g = int(18 + (y / h) * 12)
+            b = int(32 + (y / h) * 35)
+            draw.line([(0, y), (w, y)], fill=(r, g, b))
+
+        draw.rectangle([(60, 60), (w - 60, h - 60)], outline=(56, 189, 248), width=4)
+
+        try:
+            font_brand = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 72)
+            font_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 40)
+        except Exception:
+            font_brand = ImageFont.load_default()
+            font_sub = ImageFont.load_default()
+
+        draw.text((w // 2, h // 2 - 60), "APEX AUDIO", fill=(56, 189, 248), font=font_brand, anchor="mm")
+        draw.text((w // 2, h // 2 + 40), title_text[:60], fill=(241, 245, 249), font=font_sub, anchor="mm")
+        img.save(out_path)
+        return out_path
+    except Exception as e:
+        print("Fallback poster warning:", e)
+        return ""
+
+
+def build_video(poster_path: str, audio_path: str, video_path: str, label_text: str = "AUDIO STORY"):
+    use_poster = poster_path if os.path.exists(poster_path) else create_fallback_poster(label_text)
+
+    if use_poster and os.path.exists(use_poster):
         cmd = [
             "ffmpeg", "-y",
             "-loop", "1",
-            "-i", poster_path,
+            "-i", use_poster,
             "-i", audio_path,
             "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=#0b1220",
             "-c:v", "libx264",
@@ -340,7 +377,6 @@ def main():
     if not hindi_script:
         raise ValueError("कहानी खाली है!")
 
-    # भाषा विकल्प पढ़ें: "hi", "en", या "both"
     selected_lang = os.environ.get("INPUT_LANGUAGE", "both").strip().lower()
     if selected_lang not in ("hi", "en", "both"):
         selected_lang = "both"
@@ -348,16 +384,17 @@ def main():
     print(f"Running Apex Audio 3-Part Pipeline for: {base_title} (Language: {selected_lang})")
     meta = generate_metadata_and_translation(base_title, hindi_script)
 
-    # ---------- 1. हिंदी डब वीडियो (Hindi Intro + Pause + Story + Pause + Hindi Outro) ----------
+    # ---------- 1. हिंदी डब वीडियो ----------
     if selected_lang in ("hi", "both"):
         hi_audio = "output_hi.mp3"
         hi_video = "output_hi.mp4"
         print("1/4: हिंदी 3-part ऑडियो (Intro + Story + Outro) बन रहा है...")
         asyncio.run(build_3part_audio("hi", HINDI_VOICE, HINDI_INTRO, hindi_script, HINDI_OUTRO, hi_audio))
         print("2/4: हिंदी वीडियो (ffmpeg) बन रहा है...")
-        build_video(POSTER_PATH, hi_audio, hi_video)
+        build_video(POSTER_PATH, hi_audio, hi_video, label_text=f"{base_title} | HINDI AUDIO STORY")
 
-        hi_title = f"{meta['hindi_title']} | Hindi | Apex Audio"
+        clean_hi_title = re.sub(r"\s*\|\s*Apex Audio\s*$", "", meta["hindi_title"], flags=re.IGNORECASE).strip()
+        hi_title = f"{clean_hi_title} | Hindi | Apex Audio"
         hi_desc = (
             f"Welcome to Apex Audio! 🎧🔥\n\n"
             f"📖 इस एपिसोड में क्या हुआ:\n{meta['hindi_summary']}\n\n"
@@ -371,7 +408,7 @@ def main():
     else:
         print("Language 'en' selected, skipped Hindi upload.")
 
-    # ---------- 2. इंग्लिश डब वीडियो (English Intro + Pause + Story + Pause + English Outro) ----------
+    # ---------- 2. इंग्लिश डब वीडियो ----------
     if selected_lang in ("en", "both"):
         if meta["english_script"]:
             en_audio = "output_en.mp3"
@@ -381,9 +418,10 @@ def main():
                 build_3part_audio("en", ENGLISH_VOICE, ENGLISH_INTRO, meta["english_script"], ENGLISH_OUTRO, en_audio)
             )
             print("4/4: इंग्लिश वीडियो (ffmpeg) बन रहा है...")
-            build_video(POSTER_PATH, en_audio, en_video)
+            build_video(POSTER_PATH, en_audio, en_video, label_text=f"{base_title} | ENGLISH AUDIO STORY")
 
-            en_title = f"{meta['english_title']} | English | Apex Audio"
+            clean_en_title = re.sub(r"\s*\|\s*Apex Audio\s*$", "", meta["english_title"], flags=re.IGNORECASE).strip()
+            en_title = f"{clean_en_title} | English | Apex Audio"
             en_desc = (
                 f"Welcome to Apex Audio! 🎧🔥\n\n"
                 f"📖 What happens in this episode:\n{meta['english_summary']}\n\n"
