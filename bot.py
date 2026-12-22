@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import time
+import unicodedata
 import requests
 import edge_tts
 from google.auth.transport.requests import Request
@@ -12,7 +13,6 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-# ================= Apex Audio Config =================
 STORIES_DIR = "stories"
 POSTER_PATH = "poster.jpg"
 CHANNEL_LOGO_PATH = "channel_logo.png"
@@ -22,34 +22,29 @@ USED_TOPICS_FILE = "used_topics.json"
 HINDI_VOICE = "hi-IN-MadhurNeural"
 ENGLISH_VOICE = "en-US-ChristopherNeural"
 
-VOICE_RATE = "-4%"
-VOICE_PITCH = "-4Hz"
+VOICE_RATE = "-2%"
+VOICE_PITCH = "-2Hz"
 BGM_VOLUME = 0.12
 
-# 1,20,000 characters default taaki lamba episode part mein na kate
 TARGET_EPISODE_CHARS = int(os.environ.get("TARGET_EPISODE_CHARS", "120000"))
-
-# Har jagah maximum 1-2 retry (zyada loop nahi)
 MAX_STAGE_RETRIES = 2
-
 UPLOAD_PRIVACY = "private"
 TOKEN_ENV_NAME = "TOKEN_JSON"
 
 HINDI_INTRO = (
-    "Apex Audio में आपका स्वागत है। ... अगर कहानी पसंद आए तो Like और Subscribe करें। ... "
-    "कुछ improvement चाहिए तो comment में बताओ। ... चलिए, कहानी शुरू करते हैं!"
+    "भाई, Apex Audio में स्वागत है। कहानी अच्छी लगे तो लाइक और सब्सक्राइब कर देना, "
+    "और कुछ कम-ज़्यादा लगे तो कमेंट में बता देना। चलो, शुरू करते हैं।"
 )
 HINDI_OUTRO = (
-    "यह एपिसोड यहीं समाप्त होता है। ... आगे क्या होगा, यह जानने के लिए Apex Audio को Subscribe करें। ... "
-    "वीडियो को Like करें और comment में बताओ कि अगर कुछ improvement चाहिए।"
+    "तो बस, आज का एपिसोड यहीं तक था। आगे क्या होगा, इसके लिए Apex Audio को सब्सक्राइब कर लो, "
+    "लाइक करो और कमेंट में बताओ कि कैसा लगा।"
 )
 ENGLISH_INTRO = (
-    "Welcome to Apex Audio. ... If you enjoy the story, hit Like and Subscribe. ... "
-    "If you want any improvement, tell us in the comments. ... Let's begin the story!"
+    "Welcome to Apex Audio. If you like the story, hit like and subscribe, "
+    "and drop a comment if anything feels off. Let's get into it."
 )
 ENGLISH_OUTRO = (
-    "That wraps up this episode on Apex Audio. ... Subscribe and turn on the bell icon. ... "
-    "Like this video and tell us in the comments if you want any improvements."
+    "That's it for this episode on Apex Audio. Subscribe, like, and let us know in the comments."
 )
 
 
@@ -61,11 +56,11 @@ def retry_stage(stage_name: str, fn, retries: int = MAX_STAGE_RETRIES, delay_sec
         except Exception as e:
             last_err = e
             if attempt < retries:
-                print(f"[{stage_name}] restart/retry {attempt + 1}/{retries} after error: {e}")
+                print(f"[{stage_name}] दोबारा कोशिश {attempt + 1}/{retries}: {e}")
                 time.sleep(delay_sec * (attempt + 1))
             else:
                 break
-    raise RuntimeError(f"[{stage_name}] failed after {retries} retries: {last_err}")
+    raise RuntimeError(f"[{stage_name}] {retries} कोशिश के बाद भी फेल: {last_err}")
 
 
 def run_cmd(cmd, timeout=7200, retries: int = 1):
@@ -80,7 +75,7 @@ def run_cmd(cmd, timeout=7200, retries: int = 1):
             timeout=timeout,
         )
         if res.returncode != 0:
-            raise RuntimeError(f"CMD failed ({res.returncode}): {' '.join(cmd[:4])}...\n{res.stderr[-1500:]}")
+            raise RuntimeError(f"कमांड फेल ({res.returncode}): {res.stderr[-1500:]}")
         return res.stdout
 
     return retry_stage("ffmpeg/cmd", _once, retries=retries, delay_sec=4.0)
@@ -120,7 +115,7 @@ def save_history(history_list):
         with open(USED_TOPICS_FILE, "w", encoding="utf-8") as f:
             json.dump(history_list[-800:], f, ensure_ascii=False, indent=2)
     except Exception as e:
-        print("History save warning:", e)
+        print("हिस्ट्री सेव करने में दिक्कत:", e)
 
 
 def _load_ckpt(path: str) -> dict:
@@ -138,7 +133,7 @@ def _save_ckpt(path: str, state: dict):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
     except Exception as e:
-        print("Checkpoint save warning:", e)
+        print("चेकपॉइंट सेव करने में दिक्कत:", e)
 
 
 def download_from_gdrive(url: str) -> tuple:
@@ -149,11 +144,19 @@ def download_from_gdrive(url: str) -> tuple:
     dl_url = f"https://drive.google.com/uc?export=download&id={file_id}"
 
     def _fetch():
-        r = requests.get(dl_url, timeout=90)
+        sess = requests.Session()
+        r = sess.get(dl_url, timeout=90)
         r.raise_for_status()
-        txt = r.content.decode("utf-8", errors="ignore").strip()
-        if not txt:
-            raise RuntimeError("Empty Google Drive file")
+        content = r.content
+        if b"confirm=" in content or b"<!DOCTYPE html" in content[:300]:
+            m_tok = re.search(r"confirm=([0-9A-Za-z_-]+)", content.decode("utf-8", errors="ignore"))
+            if m_tok:
+                r2 = sess.get(f"{dl_url}&confirm={m_tok.group(1)}", timeout=90)
+                r2.raise_for_status()
+                content = r2.content
+        txt = content.decode("utf-8", errors="ignore").strip()
+        if not txt or txt.lower().startswith("<!doctype html"):
+            raise RuntimeError("Drive फ़ाइल पढ़ी नहीं जा सकी (लिंक Anyone with the link रखें)")
         return txt, f"gdrive_{file_id}.txt"
 
     return retry_stage("gdrive_download", _fetch, retries=MAX_STAGE_RETRIES, delay_sec=4.0)
@@ -230,15 +233,21 @@ def get_story_source(used_list):
     raise FileNotFoundError("कोई कहानी नहीं मिली।")
 
 
+def normalize_hindi_text(text: str) -> str:
+    return unicodedata.normalize("NFC", text or "")
+
+
 def clean_script_for_tts(raw_text: str) -> str:
-    text = re.sub(r"\[SFX:.*?\]", "", raw_text, flags=re.IGNORECASE | re.DOTALL)
+    text = normalize_hindi_text(raw_text)
+    text = re.sub(r"\[SFX:.*?\]", "", text, flags=re.IGNORECASE | re.DOTALL)
     text = re.sub(r"\(.*?\)", "", text, flags=re.DOTALL)
     text = re.sub(r"[#*`_>]+", "", text)
     text = re.sub(r"^(Narrator|Kaelen|Lyra|System|Lin Chen|Lin Feng)\s*:\s*", "", text, flags=re.MULTILINE | re.IGNORECASE)
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     text = " ".join(lines)
-    text = re.sub(r"।+", "। ... ", text)
-    text = re.sub(r"[.!?]+", lambda m: f"{m.group(0)} ... ", text)
+    text = re.sub(r"\.{2,}", " ", text)
+    text = re.sub(r"।+", "। ", text)
+    text = re.sub(r"[.!?]+", lambda m: f"{m.group(0)} ", text)
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
@@ -250,7 +259,7 @@ def call_gemini_json(prompt: str):
     base = "https://generativelanguage.googleapis.com/v1beta/models"
     for model in models:
         url = f"{base}/{model}:generateContent?key={api_key}"
-        payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.35}}
+        payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.45}}
         for attempt in range(MAX_STAGE_RETRIES + 1):
             try:
                 r = requests.post(url, json=payload, timeout=120)
@@ -271,7 +280,7 @@ def call_gemini_json(prompt: str):
                     cleaned = m.group(0)
                 return json.loads(cleaned, strict=False)
             except Exception as e:
-                print(f"Gemini {model} retry {attempt + 1}/{MAX_STAGE_RETRIES}: {e}")
+                print(f"Gemini {model} कोशिश {attempt + 1}/{MAX_STAGE_RETRIES}: {e}")
                 time.sleep(3)
     return None
 
@@ -287,31 +296,31 @@ def _has_latin_words(text: str) -> bool:
 def generate_metadata_and_translation(base_title: str, input_script: str):
     sample_for_meta = input_script[:12000]
     prompt = (
-        "You are an expert bilingual YouTube script editor for 'Apex Audio'.\n"
-        f"Base Episode Label: {base_title}\n"
-        "Return ONLY valid JSON with these 4 exact keys:\n"
-        '- "hindi_title": catchy title in Hindi (Devanagari), max 60 chars, no Apex Audio\n'
-        '- "hindi_summary": 2-3 crisp Hindi lines summarizing the episode\n'
-        '- "english_title": catchy title in English, max 60 chars, no Apex Audio\n'
-        '- "english_summary": 2-3 crisp English lines summarizing the episode\n\n'
-        f"STORY EXCERPT:\n{sample_for_meta}"
+        "Apex Audio के लिए आसान बोलचाल वाली हिंदी में लिखो (भारी किताबी शब्द नहीं)।\n"
+        f"एपिसोड: {base_title}\n"
+        "सिर्फ़ JSON दो जिसमें ये 4 चीज़ें हों:\n"
+        '- "hindi_title": आसान हिंदी टाइटल (60 अक्षर तक, Apex Audio नहीं)\n'
+        '- "hindi_summary": 1-2 आसान बोलचाल की लाइन कि इस एपिसोड में क्या होगा\n'
+        '- "english_title": catchy English title (max 60 chars, no Apex Audio)\n'
+        '- "english_summary": 1-2 short English lines\n\n'
+        f"कहानी का हिस्सा:\n{sample_for_meta}"
     )
     data = call_gemini_json(prompt)
     if data:
         return {
-            "hindi_title": (data.get("hindi_title") or f"{base_title} | हिंदी ऑडियो स्टोरी").strip(),
-            "hindi_summary": (data.get("hindi_summary") or f"{base_title} — हिंदी ऑडियो स्टोरी।").strip(),
+            "hindi_title": normalize_hindi_text((data.get("hindi_title") or f"{base_title} | हिंदी कहानी").strip()),
+            "hindi_summary": normalize_hindi_text((data.get("hindi_summary") or f"आज के एपिसोड में {base_title} की कहानी है।").strip()),
             "hindi_script": input_script,
-            "english_title": (data.get("english_title") or f"{base_title} | English Audio Story").strip(),
-            "english_summary": (data.get("english_summary") or f"{base_title} — English audio story.").strip(),
+            "english_title": (data.get("english_title") or f"{base_title} | English Story").strip(),
+            "english_summary": (data.get("english_summary") or f"{base_title} episode.").strip(),
             "english_script": "" if _has_devanagari(input_script) else input_script,
         }
     return {
-        "hindi_title": f"{base_title} | हिंदी ऑडियो स्टोरी",
-        "hindi_summary": f"{base_title} — हिंदी ऑडियो स्टोरी।",
+        "hindi_title": f"{base_title} | हिंदी कहानी",
+        "hindi_summary": f"आज के एपिसोड में {base_title} की कहानी है।",
         "hindi_script": input_script,
-        "english_title": f"{base_title} | English Audio Story",
-        "english_summary": f"{base_title} — English audio story.",
+        "english_title": f"{base_title} | English Story",
+        "english_summary": f"{base_title} episode.",
         "english_script": "" if _has_devanagari(input_script) else input_script,
     }
 
@@ -325,11 +334,14 @@ def _fmt_srt_time(ticks_100ns: int) -> str:
 
 
 def _clean_sub_text(text: str) -> str:
-    return re.sub(r"\s+", " ", text.replace("\\", " ").replace("{", "").replace("}", "")).strip()
+    t = normalize_hindi_text(text)
+    t = t.replace("\\", " ").replace("{", "").replace("}", "")
+    t = re.sub(r"\.{2,}", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
 
 
 def _sanitize_for_voice(text: str, voice: str) -> str:
-    cleaned = re.sub(r"\s+", " ", (text or "")).strip()
+    cleaned = re.sub(r"\s+", " ", normalize_hindi_text(text)).strip()
     if voice.startswith("en-"):
         cleaned = re.sub(r"[\u0900-\u097F]+", " ", cleaned)
         cleaned = re.sub(r"[^\x20-\x7E]+", " ", cleaned)
@@ -337,7 +349,7 @@ def _sanitize_for_voice(text: str, voice: str) -> str:
     return cleaned
 
 
-def _write_srt_from_words(words: list, out_srt: str, words_per_line: int = 7):
+def _write_srt_from_words(words: list, out_srt: str, words_per_line: int = 4):
     blocks, idx = [], 1
     for i in range(0, len(words), words_per_line):
         chunk = words[i:i + words_per_line]
@@ -355,7 +367,7 @@ def _write_fallback_srt_from_text(text: str, duration_sec: float, out_srt: str):
     words = text.split()
     if not words:
         return
-    chunks = [" ".join(words[i:i + 7]) for i in range(0, len(words), 7)]
+    chunks = [" ".join(words[i:i + 4]) for i in range(0, len(words), 4)]
     step_ticks = int((max(duration_sec, 1.0) / len(chunks)) * 10_000_000)
     blocks = []
     for idx, ch in enumerate(chunks):
@@ -371,7 +383,7 @@ def _write_fallback_srt_from_text(text: str, duration_sec: float, out_srt: str):
 async def _tts_chunk(text: str, voice: str, out_mp3: str, words_out: list = None):
     payload_text = _sanitize_for_voice(text, voice)
     if not payload_text:
-        raise RuntimeError(f"Empty TTS text after sanitization for voice {voice}")
+        raise RuntimeError(f"आवाज़ के लिए टेक्स्ट खाली है: {voice}")
 
     fallback_voices = [voice]
     if voice.startswith("en-"):
@@ -401,10 +413,10 @@ async def _tts_chunk(text: str, voice: str, out_mp3: str, words_out: list = None
                     return
             except Exception as e:
                 last_err = e
-                print(f"TTS ({v}) restart {attempt + 1}/{MAX_STAGE_RETRIES}: {e}")
+                print(f"TTS ({v}) दोबारा कोशिश {attempt + 1}/{MAX_STAGE_RETRIES}: {e}")
                 await asyncio.sleep(4 * (attempt + 1))
 
-    raise RuntimeError(f"TTS failed after retries: {out_mp3} ({last_err})")
+    raise RuntimeError(f"TTS फेल हो गया: {out_mp3} ({last_err})")
 
 
 def _split_for_tts(text: str, max_chars: int = 1600) -> list:
@@ -513,7 +525,7 @@ def create_card_with_logo(title_text: str, sub_text: str, out_path: str, size=(1
             draw.ellipse((lx - 4, ly - 4, lx + logo_size + 4, ly + logo_size + 4), outline=(56, 189, 248), width=4)
             text_y = int(h * 0.47)
         except Exception as e:
-            print("Logo warning:", e)
+            print("लोगो चेतावनी:", e)
 
     try:
         font_brand = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", max(52, h // 16))
@@ -537,28 +549,33 @@ def create_audio_player_card(label_text: str, out_path: str, size=(1920, 1080)):
     img = Image.new("RGB", (w, h), (9, 13, 22))
     draw = ImageDraw.Draw(img)
 
+    draw.rectangle([(0, 0), (w, int(h * 0.22))], fill=(14, 22, 38))
+    draw.line([(0, int(h * 0.22)), (w, int(h * 0.22))], fill=(56, 189, 248), width=3)
+
     logo_file = next((c for c in (CHANNEL_LOGO_PATH, "channel_logo.jpg", "logo.png", "logo.jpg") if os.path.exists(c)), None)
+    text_x = 60
     if logo_file:
         try:
-            logo_size = int(h * 0.22)
+            logo_size = int(h * 0.13)
             logo = Image.open(logo_file).convert("RGBA").resize((logo_size, logo_size))
             mask = Image.new("L", (logo_size, logo_size), 0)
             ImageDraw.Draw(mask).ellipse((0, 0, logo_size, logo_size), fill=255)
-            lx, ly = (w - logo_size) // 2, int(h * 0.18)
+            lx, ly = 60, int(h * 0.045)
             img.paste(logo, (lx, ly), mask)
-            draw.ellipse((lx - 3, ly - 3, lx + logo_size + 3, ly + logo_size + 3), outline=(71, 85, 105), width=3)
+            draw.ellipse((lx - 3, ly - 3, lx + logo_size + 3, ly + logo_size + 3), outline=(56, 189, 248), width=3)
+            text_x = lx + logo_size + 36
         except Exception as e:
-            print("Audio card logo warning:", e)
+            print("ऑडियो कार्ड लोगो चेतावनी:", e)
 
     try:
-        font_brand = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 44)
+        font_brand = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 46)
         font_ep = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 30)
     except Exception:
         font_brand = ImageFont.load_default()
         font_ep = ImageFont.load_default()
 
-    draw.text((w // 2, int(h * 0.47)), "APEX AUDIO", fill=(226, 232, 240), font=font_brand, anchor="mm")
-    draw.text((w // 2, int(h * 0.54)), label_text[:70], fill=(148, 163, 184), font=font_ep, anchor="mm")
+    draw.text((text_x, int(h * 0.085)), "APEX AUDIO", fill=(56, 189, 248), font=font_brand, anchor="lm")
+    draw.text((text_x, int(h * 0.155)), label_text[:72], fill=(226, 232, 240), font=font_ep, anchor="lm")
     img.save(out_path)
     return out_path
 
@@ -566,6 +583,7 @@ def create_audio_player_card(label_text: str, out_path: str, size=(1920, 1080)):
 def _find_subtitle_font_name() -> str:
     for p in (
         "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     ):
@@ -581,9 +599,9 @@ def make_segment_video(image_path: str, audio_path: str, out_mp4: str, srt_path:
         escaped_srt = os.path.abspath(srt_path).replace("\\", "/").replace(":", "\\:")
         font_name = _find_subtitle_font_name()
         style = (
-            f"FontName={font_name},FontSize=42,Bold=1,"
+            f"FontName={font_name},FontSize=44,Bold=1,"
             "PrimaryColour=&H00F8FAFC,OutlineColour=&H00090D16,BorderStyle=1,"
-            "Outline=3,Shadow=2,Alignment=2,MarginV=85"
+            "Outline=3,Shadow=2,Alignment=2,MarginL=90,MarginR=90,MarginV=70"
         )
         vf_filter = f"{base_vf},subtitles='{escaped_srt}':force_style='{style}'"
 
@@ -689,7 +707,7 @@ async def build_full_video(prefix: str, voice: str, intro_text: str, story_text:
     if not ("concat" in done_steps and get_media_duration(out_video) > 0.5):
         concat_videos([intro_mp4, story_mp4, outro_mp4], out_video)
         if get_media_duration(out_video) <= 0.5:
-            raise RuntimeError(f"Final video invalid/empty: {out_video}")
+            raise RuntimeError(f"आखिरी वीडियो खाली या खराब है: {out_video}")
         mark_done("concat")
 
     for tmp in (intro_mp3, story_mp3, story_srt, outro_mp3, intro_img, outro_img, story_bg, intro_mp4, story_mp4, outro_mp4, ckpt_path):
@@ -698,7 +716,7 @@ async def build_full_video(prefix: str, voice: str, intro_text: str, story_text:
 
 
 def upload_to_channel(token_env_name, video_path, title, description, tags, lang="hi", thumbnail_path=None):
-    token_str = os.environ.get(token_env_name, "").strip()
+    token_str = os.environ.get(token_env_name, "").strip() or os.environ.get("TOKEN_JSON_2", "").strip()
     if not token_str:
         raise EnvironmentError(f"GitHub Secrets में {token_env_name} नहीं मिला!")
     creds = Credentials.from_authorized_user_info(json.loads(token_str))
@@ -724,13 +742,13 @@ def upload_to_channel(token_env_name, video_path, title, description, tags, lang
         try:
             status, response = request.next_chunk()
             if status:
-                print(f"Uploading ({lang})... {int(status.progress() * 100)}%")
+                print(f"अपलोड हो रहा है ({lang})... {int(status.progress() * 100)}%")
                 retries = 0
         except Exception as e:
             retries += 1
             if retries > MAX_STAGE_RETRIES:
-                raise RuntimeError(f"Upload failed after {MAX_STAGE_RETRIES} retries: {e}")
-            print(f"Upload hiccup ({e}), restarting chunk {retries}/{MAX_STAGE_RETRIES}...")
+                raise RuntimeError(f"अपलोड फेल हो गया: {e}")
+            print(f"अपलोड में अटकाव ({e}), दोबारा कोशिश {retries}/{MAX_STAGE_RETRIES}...")
             time.sleep(8)
 
     vid_id = response.get("id")
@@ -743,7 +761,7 @@ def upload_to_channel(token_env_name, video_path, title, description, tags, lang
                 delay_sec=4.0,
             )
         except Exception as e:
-            print("Thumbnail upload warning:", e)
+            print("थंबनेल अपलोड चेतावनी:", e)
     return vid_id
 
 
@@ -754,29 +772,31 @@ def main():
     if not input_script:
         raise ValueError("कहानी खाली है!")
 
-    selected_lang = os.environ.get("INPUT_LANGUAGE", "both").strip().lower()
+    selected_lang = os.environ.get("INPUT_LANGUAGE", "hi").strip().lower()
     if selected_lang not in ("hi", "en", "both"):
-        selected_lang = "both"
+        selected_lang = "hi"
 
     meta = generate_metadata_and_translation(base_title, input_script)
     uploaded_any = False
 
     if selected_lang in ("hi", "both"):
         hi_video, hi_thumb = "output_hi.mp4", "thumb_hi.png"
+        hi_hook = f"{meta['hindi_summary']} " if meta.get("hindi_summary") else ""
+        full_hi_intro = f"{HINDI_INTRO} {hi_hook}".strip()
         create_card_with_logo("APEX AUDIO", f"{base_title} | HINDI AUDIO STORY", hi_thumb, size=(1280, 720), show_badges=True)
-        asyncio.run(build_full_video("hi", HINDI_VOICE, HINDI_INTRO, meta["hindi_script"], HINDI_OUTRO, f"{base_title} | HINDI AUDIO STORY", hi_video))
+        asyncio.run(build_full_video("hi", HINDI_VOICE, full_hi_intro, meta["hindi_script"], HINDI_OUTRO, f"{base_title} | HINDI AUDIO STORY", hi_video))
         clean_hi = re.sub(r"\s*\|\s*Apex Audio\s*$", "", meta["hindi_title"], flags=re.IGNORECASE).strip()
         hi_desc = (
-            f"Welcome to Apex Audio! 🎧🔥\n\n"
-            f"📖 इस एपिसोड में क्या हुआ:\n{meta['hindi_summary']}\n\n"
-            "आगे के एपिसोड सुनने के लिए चैनल को Subscribe करें और कुछ improvement चाहिए तो comment में बताओ!\n\n"
+            f"Apex Audio में स्वागत है! 🎧🔥\n\n"
+            f"📖 आज के एपिसोड में:\n{meta['hindi_summary']}\n\n"
+            "आगे के एपिसोड के लिए सब्सक्राइब करें और कमेंट में बताएं कैसा लगा!\n\n"
             "#ApexAudio #HindiAudioStory #SystemStory #CultivationStory #ManhuaHindi"
         )
         hi_id = upload_to_channel(
             TOKEN_ENV_NAME, hi_video, f"{clean_hi} | Hindi | Apex Audio", hi_desc,
             ["apex audio", "hindi audio story", "system story", "cultivation story"], lang="hi", thumbnail_path=hi_thumb,
         )
-        print("Hindi uploaded:", hi_id)
+        print("हिंदी वीडियो अपलोड हुआ:", hi_id)
         uploaded_any = True
 
     if selected_lang == "both":
@@ -785,11 +805,13 @@ def main():
     if selected_lang in ("en", "both"):
         en_script = meta.get("english_script") or ""
         if not _has_latin_words(en_script):
-            print("English script unavailable or still non-English; skipping English upload.")
+            print("अंग्रेज़ी स्क्रिप्ट नहीं मिली, इसलिए अंग्रेज़ी अपलोड छोड़ा गया।")
         else:
             en_video, en_thumb = "output_en.mp4", "thumb_en.png"
+            en_hook = f"{meta['english_summary']} " if meta.get("english_summary") else ""
+            full_en_intro = f"{ENGLISH_INTRO} {en_hook}".strip()
             create_card_with_logo("APEX AUDIO", f"{base_title} | ENGLISH AUDIO STORY", en_thumb, size=(1280, 720), show_badges=True)
-            asyncio.run(build_full_video("en", ENGLISH_VOICE, ENGLISH_INTRO, en_script, ENGLISH_OUTRO, f"{base_title} | ENGLISH AUDIO STORY", en_video))
+            asyncio.run(build_full_video("en", ENGLISH_VOICE, full_en_intro, en_script, ENGLISH_OUTRO, f"{base_title} | ENGLISH AUDIO STORY", en_video))
             clean_en = re.sub(r"\s*\|\s*Apex Audio\s*$", "", meta["english_title"], flags=re.IGNORECASE).strip()
             en_desc = (
                 f"Welcome to Apex Audio! 🎧🔥\n\n"
@@ -801,7 +823,7 @@ def main():
                 TOKEN_ENV_NAME, en_video, f"{clean_en} | English | Apex Audio", en_desc,
                 ["apex audio", "english audio story", "system story", "cultivation story"], lang="en", thumbnail_path=en_thumb,
             )
-            print("English uploaded:", en_id)
+            print("अंग्रेज़ी वीडियो अपलोड हुआ:", en_id)
             uploaded_any = True
 
     if uploaded_any and story_key and story_key not in used_topics:
