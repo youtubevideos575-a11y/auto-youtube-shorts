@@ -205,19 +205,26 @@ def generate_metadata_and_translation(base_title: str, hindi_script: str):
 
 
 async def generate_tts_with_srt(text: str, voice: str, out_mp3: str, out_srt: str = None):
-    communicate = edge_tts.Communicate(text, voice, rate=VOICE_RATE, pitch=VOICE_PITCH)
-    submaker = edge_tts.SubMaker() if out_srt else None
+    for attempt in range(4):
+        try:
+            communicate = edge_tts.Communicate(text, voice, rate=VOICE_RATE, pitch=VOICE_PITCH)
+            submaker = edge_tts.SubMaker() if out_srt else None
 
-    with open(out_mp3, "wb") as audio_file:
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                audio_file.write(chunk["data"])
-            elif chunk["type"] == "WordBoundary" and submaker is not None:
-                submaker.create_sub((chunk["offset"], chunk["duration"]), chunk["text"])
+            with open(out_mp3, "wb") as audio_file:
+                async for chunk in communicate.stream():
+                    if chunk["type"] == "audio":
+                        audio_file.write(chunk["data"])
+                    elif chunk["type"] == "WordBoundary" and submaker is not None:
+                        submaker.create_sub((chunk["offset"], chunk["duration"]), chunk["text"])
 
-    if out_srt and submaker is not None:
-        with open(out_srt, "w", encoding="utf-8") as srt_file:
-            srt_file.write(submaker.generate_subs())
+            if out_srt and submaker is not None:
+                with open(out_srt, "w", encoding="utf-8") as srt_file:
+                    srt_file.write(submaker.generate_subs())
+            return
+        except Exception as e:
+            print(f"TTS attempt {attempt + 1} failed ({e}), retrying in 5s...")
+            await asyncio.sleep(5)
+    raise RuntimeError(f"TTS failed after 4 attempts for {out_mp3}")
 
 
 def create_card_with_logo(title_text: str, sub_text: str, out_path: str, size=(1920, 1080)):
@@ -351,11 +358,12 @@ async def build_full_video(prefix: str, voice: str, intro_text: str, story_text:
     create_card_with_logo("APEX AUDIO", label_text, intro_img)
     create_card_with_logo("APEX AUDIO", "LIKE • SUBSCRIBE • COMMENT", outro_img)
 
-    await asyncio.gather(
-        generate_tts_with_srt(intro_text, voice, intro_mp3),
-        generate_tts_with_srt(story_text, voice, story_mp3, out_srt=story_srt),
-        generate_tts_with_srt(outro_text, voice, outro_mp3),
-    )
+    # एक-एक करके ऑडियो बनाएँ ताकि Microsoft/edge-tts rate-limit न करे
+    await generate_tts_with_srt(intro_text, voice, intro_mp3)
+    await asyncio.sleep(2)
+    await generate_tts_with_srt(story_text, voice, story_mp3, out_srt=story_srt)
+    await asyncio.sleep(2)
+    await generate_tts_with_srt(outro_text, voice, outro_mp3)
 
     intro_mp4 = f"{prefix}_intro.mp4"
     story_mp4 = f"{prefix}_story.mp4"
