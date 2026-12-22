@@ -14,29 +14,33 @@ from googleapiclient.http import MediaFileUpload
 
 # ---------- Apex Audio सेटिंग्स ----------
 STORIES_DIR = "stories"
-POSTER_PATH = "poster.jpg"
+POSTER_PATH = "poster.jpg"              # कहानी के बैकग्राउंड फोटो का नाम
+CHANNEL_LOGO_PATH = "channel_logo.png"  # चैनल का फोटो/लोगो इस नाम से GitHub में रखें
+BGM_PATH = "bgm.mp3"                    # हल्का बैकग्राउंड म्यूज़िक (optional)
 USED_TOPICS_FILE = "used_topics.json"
 
 HINDI_VOICE = "hi-IN-MadhurNeural"
 ENGLISH_VOICE = "en-US-ChristopherNeural"
 
-UPLOAD_PRIVACY = "private"          # टेस्ट के बाद "public" कर दें
-TOKEN_ENV_NAME = "TOKEN_JSON"       # Apex Audio चैनल का टोकन
+# आवाज़ को आराम से और धीमे सुनने के लिए rate="-14%"
+VOICE_RATE = "-14%"
+VOICE_PITCH = "-3Hz"
 
-PAUSE_SECONDS = 1.0                 # Intro, Story और Outro के बीच का pause
+UPLOAD_PRIVACY = "private"              # टेस्ट के बाद "public" कर दें
+TOKEN_ENV_NAME = "TOKEN_JSON"           # Apex Audio चैनल का टोकन
 
-# ---------- भाषा के अनुसार अलग Intro और Outro ----------
+# ---------- भाषा के अनुसार साफ़ Intro और Outro ----------
 HINDI_INTRO = (
     "नमस्कार दोस्तों, Apex Audio में आपका स्वागत है। ... "
     "यह कहानी हमारे पर्सनल AI की मदद से बनाई गई एक ओरिजिनल स्टोरी है, इसलिए कृपया इसे कॉपी या री-अपलोड न करें। ... "
-    "अगर कहानी पसंद आए तो लाइक और सब्सक्राइब करें, और कुछ बदलाव या नया आइडिया चाहिए तो कमेंट में ज़रूर बताएँ। ... "
+    "अगर कहानी पसंद आए तो Like और Subscribe करें, और कुछ बदलाव या नया आइडिया चाहिए तो Comment में ज़रूर बताएँ। ... "
     "चलिए, कहानी शुरू करते हैं!"
 )
 
 HINDI_OUTRO = (
     "तो दोस्तों, आज का यह एपिसोड यहीं समाप्त होता है। ... "
-    "आगे क्या होगा, यह जानने के लिए Apex Audio को सब्सक्राइब करके बेल आइकन दबा दें। ... "
-    "वीडियो को लाइक करें और कमेंट में अपनी राय लिखें कि अगला पार्ट आपको कैसा चाहिए। ... "
+    "आगे क्या होगा, यह जानने के लिए Apex Audio को Subscribe करके बेल आइकन दबा दें। ... "
+    "वीडियो को Like करें और Comment में अपनी राय लिखें कि अगला पार्ट आपको कैसा चाहिए। ... "
     "मिलते हैं अगले एपिसोड में!"
 )
 
@@ -172,13 +176,13 @@ def generate_metadata_and_translation(base_title: str, hindi_script: str):
     prompt = (
         "You are an expert bilingual YouTube script editor for 'Apex Audio' (Manhua/System/Cultivation audio stories).\n"
         f"Base Episode Label: {base_title}\n"
-        "Read the Hindi audio story script below and return ONLY valid JSON with these 5 exact keys:\n"
+        "Read the story script below and return ONLY valid JSON with these 5 exact keys:\n"
         '- "hindi_title": catchy YouTube title in Hindi (Devanagari) matching what happens in this story, max 60 chars, DO NOT include Apex Audio or Hindi\n'
-        '- "hindi_summary": 2-4 crisp Hindi lines summarizing what happens in this episode (no spoilers of the very last twist)\n'
+        '- "hindi_summary": 2-4 crisp Hindi lines summarizing what happens in this episode\n'
         '- "english_title": catchy YouTube title in English matching what happens in this story, max 60 chars, DO NOT include Apex Audio or English\n'
         '- "english_summary": 2-4 crisp English lines summarizing what happens in this episode\n'
-        '- "english_script": FULL faithful English translation of the entire Hindi story script below, natural dramatic voiceover style, no [SFX], no character labels, ready for TTS.\n\n'
-        f"HINDI STORY SCRIPT:\n{hindi_script}"
+        '- "english_script": FULL faithful English translation of the entire story script below, natural dramatic voiceover style, no [SFX], no character labels, ready for TTS.\n\n'
+        f"STORY SCRIPT:\n{hindi_script}"
     )
 
     data = call_gemini_json(prompt)
@@ -200,39 +204,133 @@ def generate_metadata_and_translation(base_title: str, hindi_script: str):
     }
 
 
-async def generate_tts(text: str, voice: str, out_path: str):
-    communicate = edge_tts.Communicate(text, voice, rate="-6%", pitch="-3Hz")
-    await communicate.save(out_path)
+async def generate_tts_with_srt(text: str, voice: str, out_mp3: str, out_srt: str = None):
+    communicate = edge_tts.Communicate(text, voice, rate=VOICE_RATE, pitch=VOICE_PITCH)
+    submaker = edge_tts.SubMaker() if out_srt else None
+
+    with open(out_mp3, "wb") as audio_file:
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                audio_file.write(chunk["data"])
+            elif chunk["type"] == "WordBoundary" and submaker is not None:
+                submaker.create_sub((chunk["offset"], chunk["duration"]), chunk["text"])
+
+    if out_srt and submaker is not None:
+        with open(out_srt, "w", encoding="utf-8") as srt_file:
+            srt_file.write(submaker.generate_subs())
 
 
-def make_silence_mp3(duration: float, out_path: str):
-    cmd = [
-        "ffmpeg", "-y",
-        "-f", "lavfi",
-        "-i", "anullsrc=r=24000:cl=mono",
-        "-t", str(duration),
-        "-c:a", "libmp3lame",
-        "-b:a", "192k",
-        out_path,
+def create_card_with_logo(title_text: str, sub_text: str, out_path: str, size=(1920, 1080)):
+    from PIL import Image, ImageDraw, ImageFont
+    w, h = size
+    img = Image.new("RGB", (w, h), (11, 18, 32))
+    draw = ImageDraw.Draw(img)
+
+    for y in range(h):
+        r = int(10 + (y / h) * 20)
+        g = int(16 + (y / h) * 14)
+        b = int(30 + (y / h) * 40)
+        draw.line([(0, y), (w, y)], fill=(r, g, b))
+
+    border = max(3, w // 400)
+    pad = max(25, w // 35)
+    draw.rectangle([(pad, pad), (w - pad, h - pad)], outline=(56, 189, 248), width=border)
+
+    logo_file = None
+    for candidate in (CHANNEL_LOGO_PATH, "channel_logo.jpg", "logo.png", "logo.jpg"):
+        if os.path.exists(candidate):
+            logo_file = candidate
+            break
+
+    text_center_y = h // 2
+    if logo_file:
+        try:
+            logo_size = int(h * 0.30)
+            logo = Image.open(logo_file).convert("RGBA").resize((logo_size, logo_size))
+            mask = Image.new("L", (logo_size, logo_size), 0)
+            mask_draw = ImageDraw.Draw(mask)
+            mask_draw.ellipse((0, 0, logo_size, logo_size), fill=255)
+            logo_x = (w - logo_size) // 2
+            logo_y = int(h * 0.14)
+            img.paste(logo, (logo_x, logo_y), mask)
+            draw.ellipse((logo_x - 4, logo_y - 4, logo_x + logo_size + 4, logo_y + logo_size + 4), outline=(56, 189, 248), width=5)
+            text_center_y = int(h * 0.62)
+        except Exception as e:
+            print("Logo load warning:", e)
+
+    try:
+        brand_size = max(48, w // 20)
+        sub_size = max(28, w // 40)
+        font_brand = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", brand_size)
+        font_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", sub_size)
+    except Exception:
+        font_brand = ImageFont.load_default()
+        font_sub = ImageFont.load_default()
+
+    draw.text((w // 2, text_center_y), title_text, fill=(56, 189, 248), font=font_brand, anchor="mm")
+    draw.text((w // 2, text_center_y + int(h * 0.11)), sub_text[:55], fill=(241, 245, 249), font=font_sub, anchor="mm")
+    img.save(out_path)
+    return out_path
+
+
+def make_segment_video(image_path: str, audio_path: str, out_mp4: str, srt_path: str = None, add_bgm: bool = False):
+    vf_parts = [
+        "scale=1920:1080:force_original_aspect_ratio=decrease",
+        "pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=#0b1220",
     ]
+    if srt_path and os.path.exists(srt_path):
+        escaped_srt = os.path.abspath(srt_path).replace("\\", "/").replace(":", "\\:")
+        style = (
+            "FontName=Noto Sans Devanagari,FontSize=38,Bold=1,"
+            "PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=2,"
+            "Alignment=2,MarginV=70"
+        )
+        vf_parts.append(f"subtitles='{escaped_srt}':force_style='{style}'")
+
+    vf_filter = ",".join(vf_parts)
+
+    if add_bgm and os.path.exists(BGM_PATH):
+        cmd = [
+            "ffmpeg", "-y",
+            "-loop", "1", "-i", image_path,
+            "-i", audio_path,
+            "-stream_loop", "-1", "-i", BGM_PATH,
+            "-filter_complex", "[2:a]volume=0.12[bgm];[1:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+            "-map", "0:v", "-map", "[aout]",
+            "-vf", vf_filter,
+            "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k",
+            "-shortest", "-movflags", "+faststart",
+            out_mp4,
+        ]
+    else:
+        cmd = [
+            "ffmpeg", "-y",
+            "-loop", "1", "-i", image_path,
+            "-i", audio_path,
+            "-vf", vf_filter,
+            "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k",
+            "-shortest", "-movflags", "+faststart",
+            out_mp4,
+        ]
     subprocess.run(cmd, check=True)
 
 
-def concat_audio_parts(parts: list, out_path: str):
-    list_file = f"{out_path}.txt"
+def concat_videos(video_list: list, out_mp4: str):
+    list_file = f"{out_mp4}.txt"
     with open(list_file, "w", encoding="utf-8") as f:
-        for p in parts:
-            abs_p = os.path.abspath(p).replace("'", "'\\''")
-            f.write(f"file '{abs_p}'\n")
+        for v in video_list:
+            abs_v = os.path.abspath(v).replace("'", "'\\''")
+            f.write(f"file '{abs_v}'\n")
     try:
         cmd = [
             "ffmpeg", "-y",
-            "-f", "concat",
-            "-safe", "0",
+            "-f", "concat", "-safe", "0",
             "-i", list_file,
-            "-c:a", "libmp3lame",
-            "-b:a", "192k",
-            out_path,
+            "-c", "copy",
+            "-movflags", "+faststart",
+            out_mp4,
         ]
         subprocess.run(cmd, check=True)
     finally:
@@ -240,95 +338,41 @@ def concat_audio_parts(parts: list, out_path: str):
             os.remove(list_file)
 
 
-async def build_3part_audio(prefix: str, voice: str, intro_text: str, story_text: str, outro_text: str, out_audio: str):
+async def build_full_video(prefix: str, voice: str, intro_text: str, story_text: str, outro_text: str, label_text: str, out_video: str):
     intro_mp3 = f"{prefix}_intro.mp3"
     story_mp3 = f"{prefix}_story.mp3"
+    story_srt = f"{prefix}_story.srt"
     outro_mp3 = f"{prefix}_outro.mp3"
-    pause_mp3 = f"{prefix}_pause.mp3"
+
+    intro_img = f"{prefix}_intro_card.png"
+    outro_img = f"{prefix}_outro_card.png"
+    story_img = POSTER_PATH if os.path.exists(POSTER_PATH) else create_card_with_logo("APEX AUDIO", label_text, f"{prefix}_story_fallback.png")
+
+    create_card_with_logo("APEX AUDIO", label_text, intro_img)
+    create_card_with_logo("APEX AUDIO", "LIKE • SUBSCRIBE • COMMENT", outro_img)
 
     await asyncio.gather(
-        generate_tts(intro_text, voice, intro_mp3),
-        generate_tts(story_text, voice, story_mp3),
-        generate_tts(outro_text, voice, outro_mp3),
+        generate_tts_with_srt(intro_text, voice, intro_mp3),
+        generate_tts_with_srt(story_text, voice, story_mp3, out_srt=story_srt),
+        generate_tts_with_srt(outro_text, voice, outro_mp3),
     )
-    make_silence_mp3(PAUSE_SECONDS, pause_mp3)
 
-    concat_audio_parts([intro_mp3, pause_mp3, story_mp3, pause_mp3, outro_mp3], out_audio)
+    intro_mp4 = f"{prefix}_intro.mp4"
+    story_mp4 = f"{prefix}_story.mp4"
+    outro_mp4 = f"{prefix}_outro.mp4"
 
-    for tmp in (intro_mp3, story_mp3, outro_mp3, pause_mp3):
+    make_segment_video(intro_img, intro_mp3, intro_mp4, srt_path=None, add_bgm=False)
+    make_segment_video(story_img, story_mp3, story_mp4, srt_path=story_srt, add_bgm=True)
+    make_segment_video(outro_img, outro_mp3, outro_mp4, srt_path=None, add_bgm=False)
+
+    concat_videos([intro_mp4, story_mp4, outro_mp4], out_video)
+
+    for tmp in (intro_mp3, story_mp3, story_srt, outro_mp3, intro_img, outro_img, intro_mp4, story_mp4, outro_mp4):
         if os.path.exists(tmp):
             os.remove(tmp)
 
 
-def create_fallback_poster(title_text: str, out_path: str = "auto_poster.png"):
-    try:
-        from PIL import Image, ImageDraw, ImageFont
-        w, h = 1920, 1080
-        img = Image.new("RGB", (w, h), (11, 18, 32))
-        draw = ImageDraw.Draw(img)
-
-        for y in range(h):
-            r = int(11 + (y / h) * 18)
-            g = int(18 + (y / h) * 12)
-            b = int(32 + (y / h) * 35)
-            draw.line([(0, y), (w, y)], fill=(r, g, b))
-
-        draw.rectangle([(60, 60), (w - 60, h - 60)], outline=(56, 189, 248), width=4)
-
-        try:
-            font_brand = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 72)
-            font_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 40)
-        except Exception:
-            font_brand = ImageFont.load_default()
-            font_sub = ImageFont.load_default()
-
-        draw.text((w // 2, h // 2 - 60), "APEX AUDIO", fill=(56, 189, 248), font=font_brand, anchor="mm")
-        draw.text((w // 2, h // 2 + 40), title_text[:60], fill=(241, 245, 249), font=font_sub, anchor="mm")
-        img.save(out_path)
-        return out_path
-    except Exception as e:
-        print("Fallback poster warning:", e)
-        return ""
-
-
-def build_video(poster_path: str, audio_path: str, video_path: str, label_text: str = "AUDIO STORY"):
-    use_poster = poster_path if os.path.exists(poster_path) else create_fallback_poster(label_text)
-
-    if use_poster and os.path.exists(use_poster):
-        cmd = [
-            "ffmpeg", "-y",
-            "-loop", "1",
-            "-i", use_poster,
-            "-i", audio_path,
-            "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=#0b1220",
-            "-c:v", "libx264",
-            "-tune", "stillimage",
-            "-c:a", "aac",
-            "-b:a", "192k",
-            "-pix_fmt", "yuv420p",
-            "-shortest",
-            "-movflags", "+faststart",
-            video_path,
-        ]
-    else:
-        cmd = [
-            "ffmpeg", "-y",
-            "-f", "lavfi",
-            "-i", "color=c=#0b1220:s=1920x1080:r=24",
-            "-i", audio_path,
-            "-c:v", "libx264",
-            "-tune", "stillimage",
-            "-c:a", "aac",
-            "-b:a", "192k",
-            "-pix_fmt", "yuv420p",
-            "-shortest",
-            "-movflags", "+faststart",
-            video_path,
-        ]
-    subprocess.run(cmd, check=True)
-
-
-def upload_to_channel(token_env_name, video_path, title, description, tags, lang="hi"):
+def upload_to_channel(token_env_name, video_path, title, description, tags, lang="hi", thumbnail_path=None):
     token_str = os.environ.get(token_env_name, "").strip()
     if not token_str:
         raise EnvironmentError(f"GitHub Secrets में {token_env_name} नहीं मिला!")
@@ -367,7 +411,19 @@ def upload_to_channel(token_env_name, video_path, title, description, tags, lang
         except Exception as e:
             print(f"Upload hiccup ({e}), retrying in 10s...")
             time.sleep(10)
-    return response.get("id")
+
+    video_id = response.get("id")
+    if video_id and thumbnail_path and os.path.exists(thumbnail_path):
+        try:
+            youtube.thumbnails().set(
+                videoId=video_id,
+                media_body=MediaFileUpload(thumbnail_path, mimetype="image/png"),
+            ).execute()
+            print(f"Thumbnail uploaded successfully for {video_id}!")
+        except Exception as e:
+            print("Thumbnail upload warning:", e)
+
+    return video_id
 
 
 def main():
@@ -386,13 +442,14 @@ def main():
 
     # ---------- 1. हिंदी डब वीडियो ----------
     if selected_lang in ("hi", "both"):
-        hi_audio = "output_hi.mp3"
         hi_video = "output_hi.mp4"
-        print("1/4: हिंदी 3-part ऑडियो (Intro + Story + Outro) बन रहा है...")
-        asyncio.run(build_3part_audio("hi", HINDI_VOICE, HINDI_INTRO, hindi_script, HINDI_OUTRO, hi_audio))
-        print("2/4: हिंदी वीडियो (ffmpeg) बन रहा है...")
-        build_video(POSTER_PATH, hi_audio, hi_video, label_text=f"{base_title} | HINDI AUDIO STORY")
+        hi_thumb = "thumb_hi.png"
+        create_card_with_logo("APEX AUDIO", f"{base_title} | HINDI AUDIO STORY", hi_thumb, size=(1280, 720))
 
+        print("1/2: हिंदी वीडियो बन रहा है...")
+        asyncio.run(
+            build_full_video("hi", HINDI_VOICE, HINDI_INTRO, hindi_script, HINDI_OUTRO, f"{base_title} | HINDI AUDIO STORY", hi_video)
+        )
         clean_hi_title = re.sub(r"\s*\|\s*Apex Audio\s*$", "", meta["hindi_title"], flags=re.IGNORECASE).strip()
         hi_title = f"{clean_hi_title} | Hindi | Apex Audio"
         hi_desc = (
@@ -403,23 +460,20 @@ def main():
             "#ApexAudio #HindiAudioStory #SystemStory #CultivationStory #ManhuaHindi"
         )
         hi_tags = ["apex audio", "hindi audio story", "system story", "cultivation story", "manhua hindi"]
-        hi_id = upload_to_channel(TOKEN_ENV_NAME, hi_video, hi_title, hi_desc, hi_tags, lang="hi")
+        hi_id = upload_to_channel(TOKEN_ENV_NAME, hi_video, hi_title, hi_desc, hi_tags, lang="hi", thumbnail_path=hi_thumb)
         print("हिंदी वीडियो अपलोड सफल! Video ID:", hi_id)
-    else:
-        print("Language 'en' selected, skipped Hindi upload.")
 
     # ---------- 2. इंग्लिश डब वीडियो ----------
     if selected_lang in ("en", "both"):
         if meta["english_script"]:
-            en_audio = "output_en.mp3"
             en_video = "output_en.mp4"
-            print("3/4: इंग्लिश 3-part ऑडियो (Intro + Story + Outro) बन रहा है...")
-            asyncio.run(
-                build_3part_audio("en", ENGLISH_VOICE, ENGLISH_INTRO, meta["english_script"], ENGLISH_OUTRO, en_audio)
-            )
-            print("4/4: इंग्लिश वीडियो (ffmpeg) बन रहा है...")
-            build_video(POSTER_PATH, en_audio, en_video, label_text=f"{base_title} | ENGLISH AUDIO STORY")
+            en_thumb = "thumb_en.png"
+            create_card_with_logo("APEX AUDIO", f"{base_title} | ENGLISH AUDIO STORY", en_thumb, size=(1280, 720))
 
+            print("2/2: इंग्लिश वीडियो बन रहा है...")
+            asyncio.run(
+                build_full_video("en", ENGLISH_VOICE, ENGLISH_INTRO, meta["english_script"], ENGLISH_OUTRO, f"{base_title} | ENGLISH AUDIO STORY", en_video)
+            )
             clean_en_title = re.sub(r"\s*\|\s*Apex Audio\s*$", "", meta["english_title"], flags=re.IGNORECASE).strip()
             en_title = f"{clean_en_title} | English | Apex Audio"
             en_desc = (
@@ -430,12 +484,10 @@ def main():
                 "#ApexAudio #EnglishAudioStory #SystemStory #CultivationStory #Manhua"
             )
             en_tags = ["apex audio", "english audio story", "system story", "cultivation story", "manhua"]
-            en_id = upload_to_channel(TOKEN_ENV_NAME, en_video, en_title, en_desc, en_tags, lang="en")
+            en_id = upload_to_channel(TOKEN_ENV_NAME, en_video, en_title, en_desc, en_tags, lang="en", thumbnail_path=en_thumb)
             print("इंग्लिश वीडियो अपलोड सफल! Video ID:", en_id)
         else:
             print("English script unavailable, skipped English upload.")
-    else:
-        print("Language 'hi' selected, skipped English upload.")
 
     if story_fname and story_fname not in used_topics:
         used_topics.append(story_fname)
