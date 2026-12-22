@@ -204,22 +204,43 @@ def generate_metadata_and_translation(base_title: str, hindi_script: str):
     }
 
 
+def _fmt_srt_time(ticks_100ns: int) -> str:
+    ms = int(ticks_100ns / 10_000)
+    hrs, rem = divmod(ms, 3_600_000)
+    mins, rem = divmod(rem, 60_000)
+    secs, ms = divmod(rem, 1_000)
+    return f"{hrs:02d}:{mins:02d}:{secs:02d},{ms:03d}"
+
+
+def _write_srt_from_words(words: list, out_srt: str, words_per_line: int = 8):
+    lines = []
+    idx = 1
+    for i in range(0, len(words), words_per_line):
+        chunk = words[i:i + words_per_line]
+        start_t = _fmt_srt_time(chunk[0][0])
+        end_t = _fmt_srt_time(chunk[-1][0] + chunk[-1][1])
+        text = " ".join(w[2] for w in chunk)
+        lines.append(f"{idx}\n{start_t} --> {end_t}\n{text}\n")
+        idx += 1
+    with open(out_srt, "w", encoding="utf-8") as srt_file:
+        srt_file.write("\n".join(lines))
+
+
 async def generate_tts_with_srt(text: str, voice: str, out_mp3: str, out_srt: str = None):
     for attempt in range(4):
         try:
             communicate = edge_tts.Communicate(text, voice, rate=VOICE_RATE, pitch=VOICE_PITCH)
-            submaker = edge_tts.SubMaker() if out_srt else None
+            words = []
 
             with open(out_mp3, "wb") as audio_file:
                 async for chunk in communicate.stream():
                     if chunk["type"] == "audio":
                         audio_file.write(chunk["data"])
-                    elif chunk["type"] == "WordBoundary" and submaker is not None:
-                        submaker.create_sub((chunk["offset"], chunk["duration"]), chunk["text"])
+                    elif chunk["type"] == "WordBoundary" and out_srt:
+                        words.append((chunk["offset"], chunk["duration"], chunk["text"]))
 
-            if out_srt and submaker is not None:
-                with open(out_srt, "w", encoding="utf-8") as srt_file:
-                    srt_file.write(submaker.generate_subs())
+            if out_srt and words:
+                _write_srt_from_words(words, out_srt, words_per_line=7)
             return
         except Exception as e:
             print(f"TTS attempt {attempt + 1} failed ({e}), retrying in 5s...")
@@ -358,7 +379,6 @@ async def build_full_video(prefix: str, voice: str, intro_text: str, story_text:
     create_card_with_logo("APEX AUDIO", label_text, intro_img)
     create_card_with_logo("APEX AUDIO", "LIKE • SUBSCRIBE • COMMENT", outro_img)
 
-    # एक-एक करके ऑडियो बनाएँ ताकि Microsoft/edge-tts rate-limit न करे
     await generate_tts_with_srt(intro_text, voice, intro_mp3)
     await asyncio.sleep(2)
     await generate_tts_with_srt(story_text, voice, story_mp3, out_srt=story_srt)
