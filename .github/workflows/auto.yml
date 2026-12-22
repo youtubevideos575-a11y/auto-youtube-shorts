@@ -43,7 +43,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
-          pip install edge-tts requests google-api-python-client google-auth-oauthlib
+          pip install edge-tts requests google-api-python-client google-auth-oauthlib pillow
       - name: Create and Upload Audio Story
         env:
           TOKEN_JSON: ${{ secrets.TOKEN_JSON }}
