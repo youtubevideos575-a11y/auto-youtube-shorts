@@ -141,7 +141,7 @@ def clean_script_for_tts(raw_text: str) -> str:
 def call_gemini_json(prompt: str):
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
-        print("GEMINI_API_KEY missing! Skipping AI metadata/translation.")
+        print("GEMINI_API_KEY missing! Using direct input script.")
         return None
 
     models = ["gemini-2.5-flash", "gemini-2.0-flash"]
@@ -172,35 +172,41 @@ def call_gemini_json(prompt: str):
     return None
 
 
-def generate_metadata_and_translation(base_title: str, hindi_script: str):
+def generate_metadata_and_translation(base_title: str, input_script: str):
     prompt = (
         "You are an expert bilingual YouTube script editor for 'Apex Audio' (Manhua/System/Cultivation audio stories).\n"
         f"Base Episode Label: {base_title}\n"
-        "Read the story script below and return ONLY valid JSON with these 5 exact keys:\n"
-        '- "hindi_title": catchy YouTube title in Hindi (Devanagari) matching what happens in this story, max 60 chars, DO NOT include Apex Audio or Hindi\n'
+        "Read the story script below (it may be in Hindi, Hinglish, or English) and return ONLY valid JSON with these 6 exact keys:\n"
+        '- "hindi_title": catchy YouTube title in Hindi (Devanagari), max 60 chars, DO NOT include Apex Audio or Hindi\n'
         '- "hindi_summary": 2-4 crisp Hindi lines summarizing what happens in this episode\n'
-        '- "english_title": catchy YouTube title in English matching what happens in this story, max 60 chars, DO NOT include Apex Audio or English\n'
+        '- "hindi_script": FULL faithful Hindi (Devanagari) version of the entire story script, ready for TTS\n'
+        '- "english_title": catchy YouTube title in English, max 60 chars, DO NOT include Apex Audio or English\n'
         '- "english_summary": 2-4 crisp English lines summarizing what happens in this episode\n'
-        '- "english_script": FULL faithful English translation of the entire story script below, natural dramatic voiceover style, no [SFX], no character labels, ready for TTS.\n\n'
-        f"STORY SCRIPT:\n{hindi_script}"
+        '- "english_script": FULL faithful English version of the entire story script, natural dramatic voiceover style, ready for TTS.\n\n'
+        f"STORY SCRIPT:\n{input_script}"
     )
 
     data = call_gemini_json(prompt)
-    if data and data.get("english_script"):
+    if data:
+        hi_s = clean_script_for_tts(data.get("hindi_script") or input_script)
+        en_s = clean_script_for_tts(data.get("english_script") or input_script)
         return {
-            "hindi_title": data.get("hindi_title", f"{base_title} | हिंदी ऑडियो स्टोरी").strip(),
-            "hindi_summary": data.get("hindi_summary", f"{base_title} — इस एपिसोड में आगे की कहानी सुनें।"),
-            "english_title": data.get("english_title", f"{base_title} | English Audio Story").strip(),
-            "english_summary": data.get("english_summary", f"{base_title} — Listen to the next chapter in this epic series."),
-            "english_script": clean_script_for_tts(data["english_script"]),
+            "hindi_title": (data.get("hindi_title") or f"{base_title} | हिंदी ऑडियो स्टोरी").strip(),
+            "hindi_summary": data.get("hindi_summary") or f"{base_title} — इस एपिसोड में आगे की कहानी सुनें।",
+            "hindi_script": hi_s,
+            "english_title": (data.get("english_title") or f"{base_title} | English Audio Story").strip(),
+            "english_summary": data.get("english_summary") or f"{base_title} — Listen to the next chapter in this epic series.",
+            "english_script": en_s,
         }
 
+    # अगर Gemini उपलब्ध न हो तो भी वीडियो रुकेगा नहीं — सीधे आपकी दी हुई कहानी से बनेगा
     return {
         "hindi_title": f"{base_title} | हिंदी ऑडियो स्टोरी",
         "hindi_summary": f"{base_title} — दमदार हिंदी ऑडियो स्टोरी। आगे क्या होता है, पूरा सुनें।",
+        "hindi_script": input_script,
         "english_title": f"{base_title} | English Audio Story",
         "english_summary": f"{base_title} — Listen to the full audio story.",
-        "english_script": "",
+        "english_script": input_script,
     }
 
 
@@ -212,7 +218,7 @@ def _fmt_srt_time(ticks_100ns: int) -> str:
     return f"{hrs:02d}:{mins:02d}:{secs:02d},{ms:03d}"
 
 
-def _write_srt_from_words(words: list, out_srt: str, words_per_line: int = 8):
+def _write_srt_from_words(words: list, out_srt: str, words_per_line: int = 7):
     lines = []
     idx = 1
     for i in range(0, len(words), words_per_line):
@@ -457,8 +463,8 @@ def upload_to_channel(token_env_name, video_path, title, description, tags, lang
 def main():
     used_topics = load_history()
     base_title, raw_text, story_fname = get_story_source(used_topics)
-    hindi_script = clean_script_for_tts(raw_text)
-    if not hindi_script:
+    input_script = clean_script_for_tts(raw_text)
+    if not input_script:
         raise ValueError("कहानी खाली है!")
 
     selected_lang = os.environ.get("INPUT_LANGUAGE", "both").strip().lower()
@@ -466,7 +472,7 @@ def main():
         selected_lang = "both"
 
     print(f"Running Apex Audio 3-Part Pipeline for: {base_title} (Language: {selected_lang})")
-    meta = generate_metadata_and_translation(base_title, hindi_script)
+    meta = generate_metadata_and_translation(base_title, input_script)
 
     # ---------- 1. हिंदी डब वीडियो ----------
     if selected_lang in ("hi", "both"):
@@ -476,7 +482,7 @@ def main():
 
         print("1/2: हिंदी वीडियो बन रहा है...")
         asyncio.run(
-            build_full_video("hi", HINDI_VOICE, HINDI_INTRO, hindi_script, HINDI_OUTRO, f"{base_title} | HINDI AUDIO STORY", hi_video)
+            build_full_video("hi", HINDI_VOICE, HINDI_INTRO, meta["hindi_script"], HINDI_OUTRO, f"{base_title} | HINDI AUDIO STORY", hi_video)
         )
         clean_hi_title = re.sub(r"\s*\|\s*Apex Audio\s*$", "", meta["hindi_title"], flags=re.IGNORECASE).strip()
         hi_title = f"{clean_hi_title} | Hindi | Apex Audio"
@@ -493,29 +499,26 @@ def main():
 
     # ---------- 2. इंग्लिश डब वीडियो ----------
     if selected_lang in ("en", "both"):
-        if meta["english_script"]:
-            en_video = "output_en.mp4"
-            en_thumb = "thumb_en.png"
-            create_card_with_logo("APEX AUDIO", f"{base_title} | ENGLISH AUDIO STORY", en_thumb, size=(1280, 720))
+        en_video = "output_en.mp4"
+        en_thumb = "thumb_en.png"
+        create_card_with_logo("APEX AUDIO", f"{base_title} | ENGLISH AUDIO STORY", en_thumb, size=(1280, 720))
 
-            print("2/2: इंग्लिश वीडियो बन रहा है...")
-            asyncio.run(
-                build_full_video("en", ENGLISH_VOICE, ENGLISH_INTRO, meta["english_script"], ENGLISH_OUTRO, f"{base_title} | ENGLISH AUDIO STORY", en_video)
-            )
-            clean_en_title = re.sub(r"\s*\|\s*Apex Audio\s*$", "", meta["english_title"], flags=re.IGNORECASE).strip()
-            en_title = f"{clean_en_title} | English | Apex Audio"
-            en_desc = (
-                f"Welcome to Apex Audio! 🎧🔥\n\n"
-                f"📖 What happens in this episode:\n{meta['english_summary']}\n\n"
-                "⚠️ Note: This is an original story created with our personal AI. Please do not copy or re-upload.\n"
-                "Subscribe to Apex Audio and comment below if you'd like any changes or new ideas for future episodes!\n\n"
-                "#ApexAudio #EnglishAudioStory #SystemStory #CultivationStory #Manhua"
-            )
-            en_tags = ["apex audio", "english audio story", "system story", "cultivation story", "manhua"]
-            en_id = upload_to_channel(TOKEN_ENV_NAME, en_video, en_title, en_desc, en_tags, lang="en", thumbnail_path=en_thumb)
-            print("इंग्लिश वीडियो अपलोड सफल! Video ID:", en_id)
-        else:
-            print("English script unavailable, skipped English upload.")
+        print("2/2: इंग्लिश वीडियो बन रहा है...")
+        asyncio.run(
+            build_full_video("en", ENGLISH_VOICE, ENGLISH_INTRO, meta["english_script"], ENGLISH_OUTRO, f"{base_title} | ENGLISH AUDIO STORY", en_video)
+        )
+        clean_en_title = re.sub(r"\s*\|\s*Apex Audio\s*$", "", meta["english_title"], flags=re.IGNORECASE).strip()
+        en_title = f"{clean_en_title} | English | Apex Audio"
+        en_desc = (
+            f"Welcome to Apex Audio! 🎧🔥\n\n"
+            f"📖 What happens in this episode:\n{meta['english_summary']}\n\n"
+            "⚠️ Note: This is an original story created with our personal AI. Please do not copy or re-upload.\n"
+            "Subscribe to Apex Audio and comment below if you'd like any changes or new ideas for future episodes!\n\n"
+            "#ApexAudio #EnglishAudioStory #SystemStory #CultivationStory #Manhua"
+        )
+        en_tags = ["apex audio", "english audio story", "system story", "cultivation story", "manhua"]
+        en_id = upload_to_channel(TOKEN_ENV_NAME, en_video, en_title, en_desc, en_tags, lang="en", thumbnail_path=en_thumb)
+        print("इंग्लिश वीडियो अपलोड सफल! Video ID:", en_id)
 
     if story_fname and story_fname not in used_topics:
         used_topics.append(story_fname)
