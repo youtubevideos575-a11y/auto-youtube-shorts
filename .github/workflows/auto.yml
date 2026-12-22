@@ -18,6 +18,15 @@ on:
         description: "Ya Google Drive .txt file ka link yahan paste karein"
         required: false
         default: ""
+      language:
+        description: "Language / Bhasha chunein (Hindi, English ya Both)"
+        required: false
+        default: "both"
+        type: choice
+        options:
+          - both
+          - hi
+          - en
 
 permissions:
   contents: write
@@ -44,6 +53,7 @@ jobs:
           INPUT_TITLE: ${{ github.event.inputs.title }}
           INPUT_STORY_TEXT: ${{ github.event.inputs.story_text }}
           INPUT_GDRIVE_URL: ${{ github.event.inputs.gdrive_url }}
+          INPUT_LANGUAGE: ${{ github.event.inputs.language }}
         run: python bot.py
       - name: Save used topics
         run: |
