@@ -5,6 +5,19 @@ on:
     paths:
       - "stories/*.txt"
   workflow_dispatch:
+    inputs:
+      title:
+        description: "Video ka Title (jaise: EP 01 Part 1)"
+        required: false
+        default: "EP 01 Part 1"
+      story_text:
+        description: "Chhoti kahani yahan seedha paste karein"
+        required: false
+        default: ""
+      gdrive_url:
+        description: "Ya Google Drive .txt file ka link yahan paste karein"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -12,7 +25,7 @@ permissions:
 jobs:
   build-and-upload:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,13 +34,16 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
-          pip install edge-tts google-api-python-client google-auth-oauthlib
+          pip install edge-tts requests google-api-python-client google-auth-oauthlib
       - name: Create and Upload Audio Story
         env:
           TOKEN_JSON: ${{ secrets.TOKEN_JSON }}
           TOKEN_JSON_2: ${{ secrets.TOKEN_JSON_2 }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          INPUT_TITLE: ${{ github.event.inputs.title }}
+          INPUT_STORY_TEXT: ${{ github.event.inputs.story_text }}
+          INPUT_GDRIVE_URL: ${{ github.event.inputs.gdrive_url }}
         run: python bot.py
       - name: Save used topics
         run: |
@@ -37,3 +53,4 @@ jobs:
           git commit -m "Update used topics history" || exit 0
           git pull --rebase || true
           git push || exit 0
+
