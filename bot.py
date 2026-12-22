@@ -196,6 +196,14 @@ def call_gemini_json(prompt: str):
     return None
 
 
+def _has_devanagari(text: str) -> bool:
+    return bool(re.search(r"[\u0900-\u097F]", text or ""))
+
+
+def _has_latin_words(text: str) -> bool:
+    return len(re.findall(r"[A-Za-z]{2,}", text or "")) >= 5
+
+
 def generate_metadata_and_translation(base_title: str, input_script: str):
     prompt = (
         "You are an expert bilingual YouTube script editor for 'Apex Audio' (Manhua/System/Cultivation audio stories).\n"
@@ -212,7 +220,7 @@ def generate_metadata_and_translation(base_title: str, input_script: str):
     data = call_gemini_json(prompt)
     if data:
         hi_raw = data.get("hindi_script") or input_script
-        en_raw = data.get("english_script") or input_script
+        en_raw = data.get("english_script") or ""
         return {
             "hindi_title": (data.get("hindi_title") or f"{base_title} | हिंदी ऑडियो स्टोरी").strip(),
             "hindi_summary": (data.get("hindi_summary") or f"{base_title} — हिंदी ऑडियो स्टोरी।").strip(),
@@ -227,7 +235,7 @@ def generate_metadata_and_translation(base_title: str, input_script: str):
         "hindi_script": input_script,
         "english_title": f"{base_title} | English Audio Story",
         "english_summary": f"{base_title} — English audio story.",
-        "english_script": input_script,
+        "english_script": "" if _has_devanagari(input_script) else input_script,
     }
 
 
@@ -242,6 +250,15 @@ def _fmt_srt_time(ticks_100ns: int) -> str:
 
 def _clean_sub_text(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("\\", " ").replace("{", "").replace("}", "")).strip()
+
+
+def _sanitize_for_voice(text: str, voice: str) -> str:
+    cleaned = re.sub(r"\s+", " ", (text or "")).strip()
+    if voice.startswith("en-"):
+        cleaned = re.sub(r"[\u0900-\u097F]+", " ", cleaned)
+        cleaned = re.sub(r"[^\x20-\x7E]+", " ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
 
 
 def _write_srt_from_words(words: list, out_srt: str, words_per_line: int = 8):
@@ -277,24 +294,42 @@ def _write_fallback_srt_from_text(text: str, duration_sec: float, out_srt: str):
 
 
 async def _tts_chunk(text: str, voice: str, out_mp3: str, words_out: list = None):
-    for attempt in range(4):
-        try:
-            communicate = edge_tts.Communicate(text, voice, rate=VOICE_RATE, pitch=VOICE_PITCH)
-            local_words = []
-            with open(out_mp3, "wb") as af:
-                async for chunk in communicate.stream():
-                    if chunk["type"] == "audio":
-                        af.write(chunk["data"])
-                    elif chunk["type"] == "WordBoundary" and words_out is not None:
-                        local_words.append((chunk["offset"], chunk["duration"], chunk["text"]))
-            if get_media_duration(out_mp3) > 0.2:
-                if words_out is not None:
-                    words_out.extend(local_words)
-                return
-        except Exception as e:
-            print(f"TTS chunk attempt {attempt + 1}/4 failed: {e}")
-            await asyncio.sleep(4 * (attempt + 1))
-    raise RuntimeError(f"TTS failed after retries: {out_mp3}")
+    payload_text = _sanitize_for_voice(text, voice)
+    if not payload_text:
+        raise RuntimeError(f"Empty TTS text after sanitization for voice {voice}")
+
+    fallback_voices = [voice]
+    if voice.startswith("en-"):
+        for v in ("en-US-AriaNeural", "en-GB-RyanNeural"):
+            if v not in fallback_voices:
+                fallback_voices.append(v)
+    elif voice.startswith("hi-"):
+        for v in ("hi-IN-SwaraNeural",):
+            if v not in fallback_voices:
+                fallback_voices.append(v)
+
+    last_err = None
+    for v in fallback_voices:
+        for attempt in range(3):
+            try:
+                communicate = edge_tts.Communicate(payload_text, v, rate=VOICE_RATE, pitch=VOICE_PITCH)
+                local_words = []
+                with open(out_mp3, "wb") as af:
+                    async for chunk in communicate.stream():
+                        if chunk["type"] == "audio":
+                            af.write(chunk["data"])
+                        elif chunk["type"] == "WordBoundary" and words_out is not None:
+                            local_words.append((chunk["offset"], chunk["duration"], chunk["text"]))
+                if get_media_duration(out_mp3) > 0.2:
+                    if words_out is not None:
+                        words_out.extend(local_words)
+                    return
+            except Exception as e:
+                last_err = e
+                print(f"TTS ({v}) attempt {attempt + 1}/3 failed: {e}")
+                await asyncio.sleep(5 * (attempt + 1))
+
+    raise RuntimeError(f"TTS failed after retries: {out_mp3} ({last_err})")
 
 
 def _split_for_tts(text: str, max_chars: int = 1800) -> list:
@@ -338,7 +373,7 @@ async def generate_tts_with_srt(text: str, voice: str, out_mp3: str, out_srt: st
                 for st, dur, tok in p_words:
                     all_words.append((st + offset_ticks, dur, tok))
             offset_ticks += int(get_media_duration(p_mp3) * 10_000_000)
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(2.0)
 
         with open(list_txt, "w", encoding="utf-8") as f:
             for p in part_files:
@@ -530,9 +565,9 @@ async def build_full_video(prefix: str, voice: str, intro_text: str, story_text:
     create_card_with_logo("APEX AUDIO", "LIKE • SUBSCRIBE • COMMENT", outro_img, show_badges=True)
 
     await generate_tts_with_srt(intro_text, voice, intro_mp3)
-    await asyncio.sleep(2)
+    await asyncio.sleep(3)
     await generate_tts_with_srt(story_text, voice, story_mp3, out_srt=story_srt)
-    await asyncio.sleep(2)
+    await asyncio.sleep(3)
     await generate_tts_with_srt(outro_text, voice, outro_mp3)
 
     intro_mp4, story_mp4, outro_mp4 = f"{prefix}_intro.mp4", f"{prefix}_story.mp4", f"{prefix}_outro.mp4"
@@ -607,6 +642,7 @@ def main():
         selected_lang = "both"
 
     meta = generate_metadata_and_translation(base_title, input_script)
+    uploaded_any = False
 
     if selected_lang in ("hi", "both"):
         hi_video, hi_thumb = "output_hi.mp4", "thumb_hi.png"
@@ -624,25 +660,34 @@ def main():
             ["apex audio", "hindi audio story", "system story", "cultivation story"], lang="hi", thumbnail_path=hi_thumb,
         )
         print("Hindi uploaded:", hi_id)
+        uploaded_any = True
+
+    if selected_lang == "both":
+        time.sleep(10)
 
     if selected_lang in ("en", "both"):
-        en_video, en_thumb = "output_en.mp4", "thumb_en.png"
-        create_card_with_logo("APEX AUDIO", f"{base_title} | ENGLISH AUDIO STORY", en_thumb, size=(1280, 720), show_badges=True)
-        asyncio.run(build_full_video("en", ENGLISH_VOICE, ENGLISH_INTRO, meta["english_script"], ENGLISH_OUTRO, f"{base_title} | ENGLISH AUDIO STORY", en_video))
-        clean_en = re.sub(r"\s*\|\s*Apex Audio\s*$", "", meta["english_title"], flags=re.IGNORECASE).strip()
-        en_desc = (
-            f"Welcome to Apex Audio! 🎧🔥\n\n"
-            f"📖 What happens in this episode:\n{meta['english_summary']}\n\n"
-            "Subscribe to Apex Audio and tell us in the comments if you want any improvements!\n\n"
-            "#ApexAudio #EnglishAudioStory #SystemStory #CultivationStory #Manhua"
-        )
-        en_id = upload_to_channel(
-            TOKEN_ENV_NAME, en_video, f"{clean_en} | English | Apex Audio", en_desc,
-            ["apex audio", "english audio story", "system story", "cultivation story"], lang="en", thumbnail_path=en_thumb,
-        )
-        print("English uploaded:", en_id)
+        en_script = meta.get("english_script") or ""
+        if not _has_latin_words(en_script):
+            print("English script unavailable or still non-English; skipping English upload.")
+        else:
+            en_video, en_thumb = "output_en.mp4", "thumb_en.png"
+            create_card_with_logo("APEX AUDIO", f"{base_title} | ENGLISH AUDIO STORY", en_thumb, size=(1280, 720), show_badges=True)
+            asyncio.run(build_full_video("en", ENGLISH_VOICE, ENGLISH_INTRO, en_script, ENGLISH_OUTRO, f"{base_title} | ENGLISH AUDIO STORY", en_video))
+            clean_en = re.sub(r"\s*\|\s*Apex Audio\s*$", "", meta["english_title"], flags=re.IGNORECASE).strip()
+            en_desc = (
+                f"Welcome to Apex Audio! 🎧🔥\n\n"
+                f"📖 What happens in this episode:\n{meta['english_summary']}\n\n"
+                "Subscribe to Apex Audio and tell us in the comments if you want any improvements!\n\n"
+                "#ApexAudio #EnglishAudioStory #SystemStory #CultivationStory #Manhua"
+            )
+            en_id = upload_to_channel(
+                TOKEN_ENV_NAME, en_video, f"{clean_en} | English | Apex Audio", en_desc,
+                ["apex audio", "english audio story", "system story", "cultivation story"], lang="en", thumbnail_path=en_thumb,
+            )
+            print("English uploaded:", en_id)
+            uploaded_any = True
 
-    if story_fname and story_fname not in used_topics:
+    if uploaded_any and story_fname and story_fname not in used_topics:
         used_topics.append(story_fname)
         save_history(used_topics)
 
