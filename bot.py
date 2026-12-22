@@ -340,53 +340,64 @@ def main():
     if not hindi_script:
         raise ValueError("कहानी खाली है!")
 
-    print(f"Running Apex Audio 3-Part Dual-Dub for: {base_title}")
+    # भाषा विकल्प पढ़ें: "hi", "en", या "both"
+    selected_lang = os.environ.get("INPUT_LANGUAGE", "both").strip().lower()
+    if selected_lang not in ("hi", "en", "both"):
+        selected_lang = "both"
+
+    print(f"Running Apex Audio 3-Part Pipeline for: {base_title} (Language: {selected_lang})")
     meta = generate_metadata_and_translation(base_title, hindi_script)
 
     # ---------- 1. हिंदी डब वीडियो (Hindi Intro + Pause + Story + Pause + Hindi Outro) ----------
-    hi_audio = "output_hi.mp3"
-    hi_video = "output_hi.mp4"
-    print("1/4: हिंदी 3-part ऑडियो (Intro + Story + Outro) बन रहा है...")
-    asyncio.run(build_3part_audio("hi", HINDI_VOICE, HINDI_INTRO, hindi_script, HINDI_OUTRO, hi_audio))
-    print("2/4: हिंदी वीडियो (ffmpeg) बन रहा है...")
-    build_video(POSTER_PATH, hi_audio, hi_video)
+    if selected_lang in ("hi", "both"):
+        hi_audio = "output_hi.mp3"
+        hi_video = "output_hi.mp4"
+        print("1/4: हिंदी 3-part ऑडियो (Intro + Story + Outro) बन रहा है...")
+        asyncio.run(build_3part_audio("hi", HINDI_VOICE, HINDI_INTRO, hindi_script, HINDI_OUTRO, hi_audio))
+        print("2/4: हिंदी वीडियो (ffmpeg) बन रहा है...")
+        build_video(POSTER_PATH, hi_audio, hi_video)
 
-    hi_title = f"{meta['hindi_title']} | Hindi | Apex Audio"
-    hi_desc = (
-        f"Welcome to Apex Audio! 🎧🔥\n\n"
-        f"📖 इस एपिसोड में क्या हुआ:\n{meta['hindi_summary']}\n\n"
-        "⚠️ Note: यह एक ओरिजिनल पर्सनल AI-असिस्टेड ऑडियो स्टोरी है। कृपया इसे कॉपी या री-अपलोड न करें।\n"
-        "आगे के एपिसोड सुनने के लिए चैनल को Subscribe करें और कमेंट में बताएँ आपको कहानी में कोई बदलाव या नया आइडिया चाहिए!\n\n"
-        "#ApexAudio #HindiAudioStory #SystemStory #CultivationStory #ManhuaHindi"
-    )
-    hi_tags = ["apex audio", "hindi audio story", "system story", "cultivation story", "manhua hindi"]
-    hi_id = upload_to_channel(TOKEN_ENV_NAME, hi_video, hi_title, hi_desc, hi_tags, lang="hi")
-    print("हिंदी वीडियो अपलोड सफल! Video ID:", hi_id)
+        hi_title = f"{meta['hindi_title']} | Hindi | Apex Audio"
+        hi_desc = (
+            f"Welcome to Apex Audio! 🎧🔥\n\n"
+            f"📖 इस एपिसोड में क्या हुआ:\n{meta['hindi_summary']}\n\n"
+            "⚠️ Note: यह एक ओरिजिनल पर्सनल AI-असिस्टेड ऑडियो स्टोरी है। कृपया इसे कॉपी या री-अपलोड न करें।\n"
+            "आगे के एपिसोड सुनने के लिए चैनल को Subscribe करें और कमेंट में बताएँ आपको कहानी में कोई बदलाव या नया आइडिया चाहिए!\n\n"
+            "#ApexAudio #HindiAudioStory #SystemStory #CultivationStory #ManhuaHindi"
+        )
+        hi_tags = ["apex audio", "hindi audio story", "system story", "cultivation story", "manhua hindi"]
+        hi_id = upload_to_channel(TOKEN_ENV_NAME, hi_video, hi_title, hi_desc, hi_tags, lang="hi")
+        print("हिंदी वीडियो अपलोड सफल! Video ID:", hi_id)
+    else:
+        print("Language 'en' selected, skipped Hindi upload.")
 
     # ---------- 2. इंग्लिश डब वीडियो (English Intro + Pause + Story + Pause + English Outro) ----------
-    if meta["english_script"]:
-        en_audio = "output_en.mp3"
-        en_video = "output_en.mp4"
-        print("3/4: इंग्लिश 3-part ऑडियो (Intro + Story + Outro) बन रहा है...")
-        asyncio.run(
-            build_3part_audio("en", ENGLISH_VOICE, ENGLISH_INTRO, meta["english_script"], ENGLISH_OUTRO, en_audio)
-        )
-        print("4/4: इंग्लिश वीडियो (ffmpeg) बन रहा है...")
-        build_video(POSTER_PATH, en_audio, en_video)
+    if selected_lang in ("en", "both"):
+        if meta["english_script"]:
+            en_audio = "output_en.mp3"
+            en_video = "output_en.mp4"
+            print("3/4: इंग्लिश 3-part ऑडियो (Intro + Story + Outro) बन रहा है...")
+            asyncio.run(
+                build_3part_audio("en", ENGLISH_VOICE, ENGLISH_INTRO, meta["english_script"], ENGLISH_OUTRO, en_audio)
+            )
+            print("4/4: इंग्लिश वीडियो (ffmpeg) बन रहा है...")
+            build_video(POSTER_PATH, en_audio, en_video)
 
-        en_title = f"{meta['english_title']} | English | Apex Audio"
-        en_desc = (
-            f"Welcome to Apex Audio! 🎧🔥\n\n"
-            f"📖 What happens in this episode:\n{meta['english_summary']}\n\n"
-            "⚠️ Note: This is an original story created with our personal AI. Please do not copy or re-upload.\n"
-            "Subscribe to Apex Audio and comment below if you'd like any changes or new ideas for future episodes!\n\n"
-            "#ApexAudio #EnglishAudioStory #SystemStory #CultivationStory #Manhua"
-        )
-        en_tags = ["apex audio", "english audio story", "system story", "cultivation story", "manhua"]
-        en_id = upload_to_channel(TOKEN_ENV_NAME, en_video, en_title, en_desc, en_tags, lang="en")
-        print("इंग्लिश वीडियो अपलोड सफल! Video ID:", en_id)
+            en_title = f"{meta['english_title']} | English | Apex Audio"
+            en_desc = (
+                f"Welcome to Apex Audio! 🎧🔥\n\n"
+                f"📖 What happens in this episode:\n{meta['english_summary']}\n\n"
+                "⚠️ Note: This is an original story created with our personal AI. Please do not copy or re-upload.\n"
+                "Subscribe to Apex Audio and comment below if you'd like any changes or new ideas for future episodes!\n\n"
+                "#ApexAudio #EnglishAudioStory #SystemStory #CultivationStory #Manhua"
+            )
+            en_tags = ["apex audio", "english audio story", "system story", "cultivation story", "manhua"]
+            en_id = upload_to_channel(TOKEN_ENV_NAME, en_video, en_title, en_desc, en_tags, lang="en")
+            print("इंग्लिश वीडियो अपलोड सफल! Video ID:", en_id)
+        else:
+            print("English script unavailable, skipped English upload.")
     else:
-        print("English script unavailable, skipped English upload.")
+        print("Language 'hi' selected, skipped English upload.")
 
     if story_fname and story_fname not in used_topics:
         used_topics.append(story_fname)
