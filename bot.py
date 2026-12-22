@@ -22,33 +22,37 @@ USED_TOPICS_FILE = "used_topics.json"
 HINDI_VOICE = "hi-IN-MadhurNeural"
 ENGLISH_VOICE = "en-US-ChristopherNeural"
 
-VOICE_RATE = "+4%"
-VOICE_PITCH = "-1Hz"
+# ज़्यादा natural और कम robotic आवाज़ के लिए
+VOICE_RATE = "-4%"
+VOICE_PITCH = "-4Hz"
 BGM_VOLUME = 0.12
+
+# रोज़ ~30 मिनट की कहानी के लिए target chunk (approx Hindi TTS speed ~140-160 words/min)
+TARGET_EPISODE_CHARS = int(os.environ.get("TARGET_EPISODE_CHARS", "24000"))
 
 UPLOAD_PRIVACY = "private"
 TOKEN_ENV_NAME = "TOKEN_JSON"
 
 HINDI_INTRO = (
-    "Apex Audio में आपका स्वागत है। अगर कहानी पसंद आए तो Like और Subscribe करें। "
-    "कुछ improvement चाहिए तो comment में बताओ। चलिए, कहानी शुरू करते हैं!"
+    "Apex Audio में आपका स्वागत है। ... अगर कहानी पसंद आए तो Like और Subscribe करें। ... "
+    "कुछ improvement चाहिए तो comment में बताओ। ... चलिए, कहानी शुरू करते हैं!"
 )
 HINDI_OUTRO = (
-    "यह एपिसोड यहीं समाप्त होता है। आगे क्या होगा, यह जानने के लिए Apex Audio को Subscribe करें। "
+    "यह एपिसोड यहीं समाप्त होता है। ... आगे क्या होगा, यह जानने के लिए Apex Audio को Subscribe करें। ... "
     "वीडियो को Like करें और comment में बताओ कि अगर कुछ improvement चाहिए।"
 )
 ENGLISH_INTRO = (
-    "Welcome to Apex Audio. If you enjoy the story, hit Like and Subscribe. "
-    "If you want any improvement, tell us in the comments. Let's begin the story!"
+    "Welcome to Apex Audio. ... If you enjoy the story, hit Like and Subscribe. ... "
+    "If you want any improvement, tell us in the comments. ... Let's begin the story!"
 )
 ENGLISH_OUTRO = (
-    "That wraps up this episode on Apex Audio. Subscribe and turn on the bell icon. "
+    "That wraps up this episode on Apex Audio. ... Subscribe and turn on the bell icon. ... "
     "Like this video and tell us in the comments if you want any improvements."
 )
 
 
 # ================= Helpers & Subprocess =================
-def run_cmd(cmd, timeout=1800):
+def run_cmd(cmd, timeout=3600):
     res = subprocess.run(
         cmd,
         stdout=subprocess.PIPE,
@@ -95,12 +99,12 @@ def load_history():
 def save_history(history_list):
     try:
         with open(USED_TOPICS_FILE, "w", encoding="utf-8") as f:
-            json.dump(history_list[-400:], f, ensure_ascii=False, indent=2)
+            json.dump(history_list[-800:], f, ensure_ascii=False, indent=2)
     except Exception as e:
         print("History save warning:", e)
 
 
-def download_from_gdrive(url: str) -> str:
+def download_from_gdrive(url: str) -> tuple:
     m = re.search(r"/d/([a-zA-Z0-9_-]+)", url) or re.search(r"id=([a-zA-Z0-9_-]+)", url)
     if not m:
         raise ValueError("Google Drive लिंक सही नहीं है।")
@@ -108,41 +112,87 @@ def download_from_gdrive(url: str) -> str:
     dl_url = f"https://drive.google.com/uc?export=download&id={file_id}"
     for attempt in range(3):
         try:
-            r = requests.get(dl_url, timeout=60)
+            r = requests.get(dl_url, timeout=90)
             r.raise_for_status()
             txt = r.content.decode("utf-8", errors="ignore").strip()
             if txt:
-                return txt
+                return txt, f"gdrive_{file_id}.txt"
         except Exception as e:
             print(f"GDrive download retry {attempt + 1}/3: {e}")
             time.sleep(3 * (attempt + 1))
     raise RuntimeError("Google Drive से कहानी डाउनलोड नहीं हो सकी।")
 
 
+def split_into_30min_chunks(text: str, max_chars: int = TARGET_EPISODE_CHARS) -> list:
+    cleaned = re.sub(r"\s+", " ", (text or "")).strip()
+    if len(cleaned) <= max_chars:
+        return [cleaned]
+    sentences = re.split(r"(?<=[.!?।])\s+", cleaned)
+    chunks, cur = [], ""
+    for s in sentences:
+        if len(cur) + len(s) + 1 <= max_chars:
+            cur = f"{cur} {s}".strip()
+        else:
+            if cur:
+                chunks.append(cur)
+            cur = s
+    if cur:
+        chunks.append(cur)
+    return chunks or [cleaned]
+
+
 def get_story_source(used_list):
     input_title = os.environ.get("INPUT_TITLE", "").strip()
     input_text = os.environ.get("INPUT_STORY_TEXT", "").strip()
     input_gdrive = os.environ.get("INPUT_GDRIVE_URL", "").strip()
+    forced_part = os.environ.get("INPUT_PART", "").strip()
+
+    done = set(used_list)
 
     if input_text:
-        return input_title or "Episode", input_text, None
+        chunks = split_into_30min_chunks(input_text)
+        part_idx = int(forced_part) if forced_part.isdigit() and int(forced_part) >= 1 else 1
+        part_idx = min(part_idx, len(chunks))
+        title = f"{input_title or 'Episode'} Part {part_idx}" if len(chunks) > 1 else (input_title or "Episode")
+        return title, chunks[part_idx - 1], None
+
     if input_gdrive:
-        text = download_from_gdrive(input_gdrive)
-        return input_title or "Episode", text, None
+        print("Google Drive से कहानी डाउनलोड हो रही है...")
+        full_text, base_key = download_from_gdrive(input_gdrive)
+        chunks = split_into_30min_chunks(full_text)
+        if forced_part.isdigit() and int(forced_part) >= 1:
+            part_idx = min(int(forced_part), len(chunks))
+        else:
+            part_idx = 1
+            for i in range(1, len(chunks) + 1):
+                if f"{base_key}#part_{i}" not in done:
+                    part_idx = i
+                    break
+        title = f"{input_title or 'Daily Story'} Part {part_idx}" if len(chunks) > 1 else (input_title or "Daily Story")
+        return title, chunks[part_idx - 1], f"{base_key}#part_{part_idx}"
 
     if os.path.isdir(STORIES_DIR):
         files = sorted(glob.glob(os.path.join(STORIES_DIR, "*.txt")), key=os.path.getmtime)
         if files:
-            done = set(used_list)
             chosen = files[-1]
             for fpath in reversed(files):
-                if os.path.basename(fpath) not in done:
+                fname = os.path.basename(fpath)
+                if fname not in done:
                     chosen = fpath
                     break
             fname = os.path.basename(chosen)
             base_title = os.path.splitext(fname)[0].replace("_", " ").title()
             with open(chosen, "r", encoding="utf-8") as f:
-                return base_title, f.read(), fname
+                chunks = split_into_30min_chunks(f.read())
+            part_idx = int(forced_part) if forced_part.isdigit() and int(forced_part) >= 1 else 1
+            if not forced_part:
+                for i in range(1, len(chunks) + 1):
+                    if f"{fname}#part_{i}" not in done:
+                        part_idx = i
+                        break
+            title = f"{base_title} Part {part_idx}" if len(chunks) > 1 else base_title
+            key = f"{fname}#part_{part_idx}" if len(chunks) > 1 else fname
+            return title, chunks[part_idx - 1], key
 
     raise FileNotFoundError("कोई कहानी नहीं मिली।")
 
@@ -154,7 +204,9 @@ def clean_script_for_tts(raw_text: str) -> str:
     text = re.sub(r"^(Narrator|Kaelen|Lyra|System|Lin Chen|Lin Feng)\s*:\s*", "", text, flags=re.MULTILINE | re.IGNORECASE)
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     text = " ".join(lines)
-    text = text.replace("।", "। ")
+    # हल्के pause के लिए punctuation normalize
+    text = re.sub(r"।+", "। ... ", text)
+    text = re.sub(r"[.!?]+", lambda m: f"{m.group(0)} ... ", text)
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
@@ -206,9 +258,9 @@ def _has_latin_words(text: str) -> bool:
 
 def generate_metadata_and_translation(base_title: str, input_script: str):
     prompt = (
-        "You are an expert bilingual YouTube script editor for 'Apex Audio' (Manhua/System/Cultivation audio stories).\n"
+        "You are an expert bilingual YouTube script editor for 'Apex Audio'.\n"
         f"Base Episode Label: {base_title}\n"
-        "The story below may be in Hindi, Hinglish, or English. Return ONLY valid JSON with these 6 exact keys:\n"
+        "Return ONLY valid JSON with these 6 exact keys:\n"
         '- "hindi_title": catchy title in Hindi (Devanagari), max 60 chars, no Apex Audio\n'
         '- "hindi_summary": 2-3 crisp Hindi lines summarizing the episode\n'
         '- "hindi_script": FULL faithful Hindi (Devanagari) narration ready for TTS\n'
@@ -261,13 +313,12 @@ def _sanitize_for_voice(text: str, voice: str) -> str:
     return cleaned
 
 
-def _write_srt_from_words(words: list, out_srt: str, words_per_line: int = 8):
-    blocks = []
-    idx = 1
+def _write_srt_from_words(words: list, out_srt: str, words_per_line: int = 7):
+    blocks, idx = [], 1
     for i in range(0, len(words), words_per_line):
         chunk = words[i:i + words_per_line]
         st = chunk[0][0]
-        et = max(st + 8_000_000, chunk[-1][0] + chunk[-1][1])
+        et = max(st + 9_000_000, chunk[-1][0] + chunk[-1][1])
         txt = _clean_sub_text(" ".join(w[2] for w in chunk))
         if txt:
             blocks.append(f"{idx}\n{_fmt_srt_time(st)} --> {_fmt_srt_time(et)}\n{txt}\n")
@@ -280,12 +331,12 @@ def _write_fallback_srt_from_text(text: str, duration_sec: float, out_srt: str):
     words = text.split()
     if not words:
         return
-    chunks = [" ".join(words[i:i + 8]) for i in range(0, len(words), 8)]
+    chunks = [" ".join(words[i:i + 7]) for i in range(0, len(words), 7)]
     step_ticks = int((max(duration_sec, 1.0) / len(chunks)) * 10_000_000)
     blocks = []
     for idx, ch in enumerate(chunks):
         st = idx * step_ticks
-        et = max(st + 8_000_000, (idx + 1) * step_ticks)
+        et = max(st + 9_000_000, (idx + 1) * step_ticks)
         txt = _clean_sub_text(ch)
         if txt:
             blocks.append(f"{idx + 1}\n{_fmt_srt_time(st)} --> {_fmt_srt_time(et)}\n{txt}\n")
@@ -332,7 +383,7 @@ async def _tts_chunk(text: str, voice: str, out_mp3: str, words_out: list = None
     raise RuntimeError(f"TTS failed after retries: {out_mp3} ({last_err})")
 
 
-def _split_for_tts(text: str, max_chars: int = 1800) -> list:
+def _split_for_tts(text: str, max_chars: int = 1600) -> list:
     if len(text) <= max_chars:
         return [text]
     sentences = re.split(r"(?<=[.!?।])\s+", text)
@@ -373,7 +424,7 @@ async def generate_tts_with_srt(text: str, voice: str, out_mp3: str, out_srt: st
                 for st, dur, tok in p_words:
                     all_words.append((st + offset_ticks, dur, tok))
             offset_ticks += int(get_media_duration(p_mp3) * 10_000_000)
-            await asyncio.sleep(2.0)
+            await asyncio.sleep(1.5)
 
         with open(list_txt, "w", encoding="utf-8") as f:
             for p in part_files:
@@ -465,8 +516,8 @@ def create_story_bg_image(label_text: str, out_path: str, size=(1920, 1080)):
         draw.line([(0, y), (w, y)], fill=(int(20 + y / h * 55), int(6 + y / h * 14), int(14 + y / h * 28)))
     draw.rectangle([(45, 45), (w - 45, h - 45)], outline=(245, 158, 11), width=4)
     try:
-        font_ep = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 42)
-        draw.text((w // 2, 95), label_text[:65], fill=(251, 191, 36), font=font_ep, anchor="mm")
+        font_ep = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 40)
+        draw.text((w // 2, 92), label_text[:65], fill=(251, 191, 36), font=font_ep, anchor="mm")
     except Exception:
         pass
     img.save(out_path)
@@ -490,10 +541,11 @@ def make_segment_video(image_path: str, audio_path: str, out_mp4: str, srt_path:
     if srt_path and os.path.exists(srt_path) and os.path.getsize(srt_path) > 0:
         escaped_srt = os.path.abspath(srt_path).replace("\\", "/").replace(":", "\\:")
         font_name = _find_subtitle_font_name()
+        # BorderStyle=1 + Outline + Shadow (कोई भारी काला बॉक्स नहीं)
         style = (
-            f"FontName={font_name},FontSize=40,Bold=1,"
-            "PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=3,BackColour=&H99000000,"
-            "Outline=2,Shadow=1,Alignment=2,MarginV=60"
+            f"FontName={font_name},FontSize=42,Bold=1,"
+            "PrimaryColour=&H00F8FAFC,OutlineColour=&H00090D16,BorderStyle=1,"
+            "Outline=3,Shadow=2,Alignment=2,MarginV=85"
         )
         vf_filter = f"{base_vf},subtitles='{escaped_srt}':force_style='{style}'"
 
@@ -537,7 +589,6 @@ def concat_videos(video_list: list, out_mp4: str):
     try:
         run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_file, "-c", "copy", "-movflags", "+faststart", out_mp4])
     except RuntimeError:
-        print("Concat stream copy failed, falling back to safe re-encode concat.")
         inputs = []
         for v in video_list:
             inputs += ["-i", v]
@@ -632,7 +683,7 @@ def upload_to_channel(token_env_name, video_path, title, description, tags, lang
 
 def main():
     used_topics = load_history()
-    base_title, raw_text, story_fname = get_story_source(used_topics)
+    base_title, raw_text, story_key = get_story_source(used_topics)
     input_script = clean_script_for_tts(raw_text)
     if not input_script:
         raise ValueError("कहानी खाली है!")
@@ -687,8 +738,8 @@ def main():
             print("English uploaded:", en_id)
             uploaded_any = True
 
-    if uploaded_any and story_fname and story_fname not in used_topics:
-        used_topics.append(story_fname)
+    if uploaded_any and story_key and story_key not in used_topics:
+        used_topics.append(story_key)
         save_history(used_topics)
 
 
